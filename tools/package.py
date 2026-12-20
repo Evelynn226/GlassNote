@@ -1,0 +1,29 @@
+from pathlib import Path
+from zipfile import ZipFile, ZIP_DEFLATED
+import shutil
+
+dest=Path("dist")
+dest.mkdir(exist_ok=True)
+exe=Path("target/release/GlassNote.exe")
+shutil.copy2(exe,dest/exe.name)
+for name in ["README.md","THIRD-PARTY-NOTICES.txt"]:
+    shutil.copy2(name,dest/name)
+
+def pack(label,items):
+    path=dest/f"GlassNote-0.3.0-{label}.zip"
+    with ZipFile(path,"w",compression=ZIP_DEFLATED,compresslevel=9) as z:
+        for source,member in items:z.write(source,member)
+    with ZipFile(path) as z:
+        assert z.testzip() is None
+        for source,member in items:
+            assert z.read(str(member).replace("\\","/"))==source.read_bytes()
+    print(path,len(items),path.stat().st_size,"bytes verified")
+
+pack("windows-x64",[(dest/f,f) for f in ["GlassNote.exe","README.md","THIRD-PARTY-NOTICES.txt"]])
+files=[Path(f) for f in ["Cargo.toml","Cargo.lock","build.rs","README.md","THIRD-PARTY-NOTICES.txt","package.json","package-lock.json",".gitignore"]]
+files.extend(f for folder in ["src","tools","ui","assets"] for f in Path(folder).rglob("*") if f.is_file())
+pack("source",[(f,f) for f in files])
+art=sorted(Path("assets/formats").glob("*"))
+for f in ["formats-preview.png","compact-preview.png"]:
+    shutil.copy2(Path("assets")/f,dest/f)
+pack("icons",[(f,Path(f.suffix[1:].upper())/f.name) for f in art]+[(dest/f,f) for f in ["formats-preview.png","compact-preview.png"]])
