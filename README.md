@@ -74,6 +74,22 @@
 | 自动换行 / 折叠当前块 | Alt + Z / Ctrl + Shift + F |
 | 重置代码字号 / 打开设置 | Ctrl + 0 / Ctrl + , |
 
+## 项目初衷
+>以图片查看器为例，市面上始终没有一款真正让我满意的软件。
+开源软件往往对 AVIF、JXL 等新一代图像格式的支持不够完善，尤其缺乏对 HDR 显示特性的完整支持。同时，部分软件在界面设计、交互细节和动画流畅度上也不尽如人意，还堆砌了许多日常高频使用中并不需要的功能。
+另一方面，一些闭源商业软件虽然具备不错的 HDR 显示能力，却让我难以接受其封闭的生态和收费模式。
+因此，我决定尝试使用 Rust，从零开始重新打造一系列自己高频使用的软件。
+我的理念很简单：不追求大而全，不盲目堆砌功能，只保留真正高频、实用的核心需求。 把更多精力放在性能、交互、视觉设计和细节打磨上。
+我希望做出来的软件足够简洁、足够流畅、足够美观。
+少一些不必要的功能，多一些恰到好处的体验。
+
+## 🎉同类轻量级Rust重写软件（完善中）
+- [GlassClip](https://github.com/Evelynn226/GlassClip) 剪贴板 
+- [GlassPulse](https://github.com/Evelynn226/GlassPulse) 性能监控浮窗
+- [GlassZIP](https://github.com/Evelynn226/GlassZIP) 解压缩软件
+- 🌟 [GlassImage](https://github.com/Evelynn226/GlassImage) 全能图片查看器
+- 🌟 [GlassReader](https://github.com/Evelynn226/GlassReader) PDF、MD、EPUB三合一阅读器
+
 ## 从源码构建
 
 准备 Windows x64、Rust stable MSVC、Visual Studio C++ 构建工具和 Windows SDK。首次编译需联网获取依赖。仓库已包含打包后的编辑器。
