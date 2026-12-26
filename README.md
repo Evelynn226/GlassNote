@@ -16,12 +16,6 @@
 
 一边看路线笔记，一边写几行代码估算每段步道的用时。把两个文件拖进 GlassNote，按 **Ctrl + 反斜杠** 即可并排阅读。只有一个文件时，右栏会显示同步的只读副本。你可以把开头的定义留在右边，在左边继续往下写。
 
-## 安装与更新
-
-在 [GitHub Releases](https://github.com/Evelynn226/GlassNote/releases) 选择 Windows x64 版本。安装版可自选目录，便携版解压后运行 `GlassNote.exe`。两者都需要 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/)。
-
-**0.4.0** 优化了窗口打开和退出时的显示顺序，菜单与设置面板也支持玻璃效果。打开「帮助 → 关于 GlassNote」可查看版本和项目主页。程序默认在启动后检查 GitHub 上的最新稳定版，发现新版时提示你前往下载。可以在同一页面关闭自动检查。
-
 ## 玻璃效果
 
 按 **Ctrl + ,** 打开「主题与玻璃」。[RustyFiles 的 rf-glass](https://github.com/gelenmedya/rustyfiles/tree/63fc05072b71a05a74ba8441cfd3857201500262/crates/rf-glass) 在本机渲染窗口后方的画面，文字单独绘制。拖动窗口时，桌面的颜色会随之变化。
