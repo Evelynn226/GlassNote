@@ -16,12 +16,6 @@
 
 Keep your trail notes open while you write a few lines of Rust to estimate walking times. Drop both files into GlassNote and press **Ctrl + Backslash** to read them side by side. With a single file open, the right pane shows a synchronized, read-only copy. Keep a definition in view on the right while you edit further down the file on the left.
 
-## Installation and updates
-
-Choose a Windows x64 build from [GitHub Releases](https://github.com/Evelynn226/GlassNote/releases). The installer lets you pick a destination folder. For the portable edition, extract the archive and run `GlassNote.exe`. Both editions require the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-
-**Version 0.4.0** improves how the window appears at startup and disappears on exit. Menus and settings now use glass too. Open **Help → About GlassNote** (帮助 → 关于 GlassNote) for the version, project homepage and update options. By default, GlassNote checks GitHub for the latest stable release after launch and prompts you to visit the download page when an update is available. You can turn off automatic checks here.
-
 ## Glass effects
 
 Press **Ctrl + ,** to open Theme and Glass (主题与玻璃). [RustyFiles’ rf-glass](https://github.com/gelenmedya/rustyfiles/tree/63fc05072b71a05a74ba8441cfd3857201500262/crates/rf-glass) renders the desktop behind the window locally. The text is drawn separately, so it stays sharp as the background colors change when you move the window.
