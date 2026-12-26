@@ -1,6 +1,6 @@
-GlassNote 0.3.0 | Third-party notices
+GlassNote 0.4.0 | Third-party notices
 rf-glass, RustyFiles, by Özer Güzel
-https://github.com/gelenmedya/rustyfiles/tree/ef1bb6a6e28c8a36db47745cf823df3bd2cbafc5/crates/rf-glass
+https://github.com/gelenmedya/rustyfiles/tree/63fc05072b71a05a74ba8441cfd3857201500262/crates/rf-glass
 MIT License
 
 Copyright (c) 2026 Özer Güzel (gelenmedya)

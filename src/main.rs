@@ -3,6 +3,7 @@ mod document;
 mod formats;
 mod placement;
 mod system;
+mod update;
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
 use std::{
@@ -87,6 +88,7 @@ struct Frame {
     files: Vec<(String, String)>,
     transfer: Option<Transfer>,
     ready: bool,
+    revealed: bool,
 }
 impl Frame {
     fn send(&self, v: &Value) {
@@ -101,6 +103,9 @@ impl Frame {
 }
 impl Drop for Frame {
     fn drop(&mut self) {
+        system::cloak(self.win.hwnd(), true);
+        self.win.set_visible(false);
+        rf_glass::set_opening(self.win.hwnd(), false);
         rf_glass::detach(self.win.hwnd());
     }
 }
@@ -115,6 +120,7 @@ fn create_frame(
 ) -> Result<Frame> {
     let builder = WindowBuilder::new()
         .with_title("GlassNote")
+        .with_visible(false)
         .with_decorations(false)
         .with_transparent(true)
         .with_no_redirection_bitmap(true)
@@ -128,9 +134,9 @@ fn create_frame(
     let win = placement::restore(builder, display, &geometry).build(events)?;
     let maximized = geometry["maximized"] == true;
     placement::capture(&win, &mut geometry);
-    if maximized {
-        win.set_maximized(true);
-    }
+    geometry["maximized"] = json!(maximized);
+    let hwnd = win.hwnd();
+    let cloaked = system::cloak(hwnd, true);
     let id = win.id();
     let ipc = proxy.clone();
     let dropper = proxy.clone();
@@ -140,6 +146,21 @@ fn create_frame(
         .replace("<!--scenery-->", include_str!("../assets/lake.svg"))
         .replace("<!--logo-->", include_str!("../assets/note.svg"));
     let first = std::cell::Cell::new(true);
+    // Let DWM and the glass engine prepare the window while WebView2 loads.
+    // Never wait for a frame on a hidden HWND if cloaking is unavailable.
+    if cloaked {
+        rf_glass::set_opening(hwnd, true);
+        win.set_visible(true);
+        if maximized {
+            win.set_maximized(true);
+        }
+        let mut look = initial["store"]["settings"].clone();
+        if !look.is_object() {
+            look = json!({});
+        }
+        look["dark"] = json!(look["theme"] == "dark");
+        system::look(hwnd, &look);
+    }
     let web = WebViewBuilder::new_with_web_context(context)
         .with_transparent(true)
         .with_html(html)
@@ -165,7 +186,11 @@ fn create_frame(
                 let _ = ipc.send_event(Msg::Call(id, v));
             }
         })
-        .build(&win)?;
+        .build(&win)
+        .inspect_err(|_| {
+            rf_glass::set_opening(hwnd, false);
+            rf_glass::detach(hwnd);
+        })?;
 
     Ok(Frame {
         web,
@@ -176,6 +201,7 @@ fn create_frame(
         session: Value::Null,
         files: vec![],
         ready: false,
+        revealed: false,
     })
 }
 
@@ -198,6 +224,15 @@ fn cancel_transfer(frames: &mut Frames, id: WindowId) {
 }
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
+    if args.len() == 1 && args[0] == "--uninstall-integration" {
+        if system::menu(None)? {
+            system::menu(Some(false))?;
+        }
+        if formats::register(None)? {
+            formats::register(Some(false))?;
+        }
+        return Ok(());
+    }
     if args.len() == 1 && (args[0] == "--register" || args[0] == "--unregister") {
         system::menu(Some(args[0] == "--register"))?;
         return Ok(());
@@ -384,7 +419,8 @@ fn run() -> Result<()> {
                 if !init.is_object() {
                     return;
                 }
-                init["max"] = json!(win.is_maximized());
+                init["max"] = json!(win.is_maximized() || frame.geometry["maximized"] == true);
+                init["version"] = json!(update::VERSION);
                 init["formats"] = json!(formats::register(None).unwrap_or(false));
                 init["count"] = json!(formats::count());
                 init["encodings"] = json!(document::ENCODINGS);
@@ -434,11 +470,10 @@ fn run() -> Result<()> {
                 return;
             }
             "received" => {
-                if let Some(t) = frame.transfer.take() {
-                    frame.show();
-                    if let Some(origin) = frames.get(&t.origin) {
-                        origin.send(&reply(&t.request, Ok(json!(true))))
-                    }
+                if let Some(t) = frame.transfer.take()
+                    && let Some(origin) = frames.get(&t.origin)
+                {
+                    origin.send(&reply(&t.request, Ok(json!(true))))
                 }
                 return;
             }
@@ -486,6 +521,37 @@ fn run() -> Result<()> {
             }
             "look" => {
                 system::look(hwnd, &v);
+                return;
+            }
+            "reveal" => {
+                if !frame.revealed {
+                    frame.revealed = true;
+                    if !win.is_visible() {
+                        win.set_visible(true);
+                        if frame.geometry["maximized"] == true {
+                            win.set_maximized(true);
+                        }
+                    }
+                    system::cloak(hwnd, false);
+                    rf_glass::set_opening(hwnd, false);
+                    rf_glass::shown(hwnd);
+                    win.set_focus();
+                }
+                return;
+            }
+            "lens" => {
+                system::lens(hwnd, &v);
+                return;
+            }
+            "updates" => {
+                let tx = proxy.clone();
+                thread::spawn(move || {
+                    let _ = tx.send_event(Msg::Send(id, reply(&v["id"], update::check())));
+                });
+                return;
+            }
+            "homepage" => {
+                frame.send(&reply(&v["id"], update::open(v["releases"] == true)));
                 return;
             }
             "status" => system::status(hwnd),

@@ -2,8 +2,8 @@
 import json, subprocess
 from pathlib import Path
 
-out = ["GlassNote 0.3.0 | Third-party notices",
-       "rf-glass, RustyFiles, by Özer Güzel\nhttps://github.com/gelenmedya/rustyfiles/tree/ef1bb6a6e28c8a36db47745cf823df3bd2cbafc5/crates/rf-glass",
+out = ["GlassNote 0.4.0 | Third-party notices",
+       "rf-glass, RustyFiles, by Özer Güzel\nhttps://github.com/gelenmedya/rustyfiles/tree/63fc05072b71a05a74ba8441cfd3857201500262/crates/rf-glass",
        Path("assets/rf-glass-LICENSE.txt").read_text(encoding="utf-8")]
 licenses = {}
 def collect(root,name,version,license):
@@ -33,3 +33,4 @@ for p in meta["packages"]:
 for text,packages in licenses.items():
     out.extend(["\n"+"="*65, *packages, "",text])
 Path("THIRD-PARTY-NOTICES.txt").write_text("\n".join(out), encoding="utf-8")
+

@@ -6,11 +6,14 @@ dest=Path("dist")
 dest.mkdir(exist_ok=True)
 exe=Path("target/release/GlassNote.exe")
 shutil.copy2(exe,dest/exe.name)
-for name in ["README.md","THIRD-PARTY-NOTICES.txt"]:
+docs=["README.md","README.en.md","GUIDE.md","THIRD-PARTY-NOTICES.txt"]
+previews=["assets/note.png","assets/glassnote.webp","assets/menu.webp","assets/appearance.webp"]
+(dest/"assets").mkdir(exist_ok=True)
+for name in [*docs,*previews]:
     shutil.copy2(name,dest/name)
 
 def pack(label,items):
-    path=dest/f"GlassNote-0.3.0-{label}.zip"
+    path=dest/f"GlassNote-0.4.0-{label}.zip"
     with ZipFile(path,"w",compression=ZIP_DEFLATED,compresslevel=9) as z:
         for source,member in items:z.write(source,member)
     with ZipFile(path) as z:
@@ -19,9 +22,10 @@ def pack(label,items):
             assert z.read(str(member).replace("\\","/"))==source.read_bytes()
     print(path,len(items),path.stat().st_size,"bytes verified")
 
-pack("windows-x64",[(dest/f,f) for f in ["GlassNote.exe","README.md","THIRD-PARTY-NOTICES.txt"]])
-files=[Path(f) for f in ["Cargo.toml","Cargo.lock","build.rs","README.md","THIRD-PARTY-NOTICES.txt","package.json","package-lock.json",".gitignore"]]
-files.extend(f for folder in ["src","tools","ui","assets"] for f in Path(folder).rglob("*") if f.is_file())
+pack("windows-x64",[(dest/f,f) for f in ["GlassNote.exe",*docs,*previews]])
+pack("GitHub-docs",[(dest/f,f) for f in [*docs,*previews]])
+files=[Path(f) for f in ["Cargo.toml","Cargo.lock","build.rs",*docs,"package.json","package-lock.json",".gitignore"]]
+files.extend(f for folder in ["src","tools","ui","assets","installer"] for f in Path(folder).rglob("*") if f.is_file() and "__pycache__" not in f.parts)
 pack("source",[(f,f) for f in files])
 art=sorted(Path("assets/formats").glob("*"))
 for f in ["formats-preview.png","compact-preview.png"]:

@@ -1,6 +1,13 @@
-# GlassNote 0.3.0 使用指南
+# GlassNote 0.4.0 使用指南
 
-Windows x64 文本文档阅读器与代码编辑器。直接运行 GlassNote.exe 即可。需要 Microsoft Edge WebView2 Evergreen 运行时，通常随 Windows 11 安装。首次运行时应用会在本地创建配置目录。程序内置编辑器与图标，无需在线加载 UI。
+Windows x64 文本文档阅读器与代码编辑器。运行 GlassNote-0.4.0-Setup-x64.exe 可选择安装目录，也可解压便携版并运行 GlassNote.exe。需要 Microsoft Edge WebView2 Evergreen 运行时，通常随 Windows 11 安装。首次运行时应用会在本地创建配置目录。程序内置编辑器与图标，无需在线加载 UI。
+
+## 0.4.0 更新
+
+- 窗口在界面和首帧玻璃准备期间保持隐藏，关闭时先隐藏再释放渲染资源。主菜单、文档右键菜单与设置面板使用独立的玻璃区域。玻璃状态移到「设置 → 主题与玻璃」。
+- 软件和代码字号都默认 12，分别可选 10–15、8–18。升级时，旧的默认组合 14 / 16 自动调整为 12 / 12，其他组合保留在新范围内。「设置 → 字体与排版」支持 1.2–2.4 倍行间距和 0–4 px 字间距。Ctrl+0 重置代码字号。
+- 「帮助 → 关于 GlassNote」提供主页、检查更新和自动检查开关。默认在程序启动后向 GitHub 查询最新稳定版，只发送版本查询请求，不上传文档和路径。发现更新时可前往发布页下载，程序不会自动安装。
+- 安装程序默认使用 %LOCALAPPDATA%\Programs\GlassNote，也可选择其他可写目录。退出旧版后再安装。若切换了程序路径，请重新注册需要的右键菜单及文档类型。卸载保留用户配置和最近记录。
 
 ## 0.3.0 更新
 
@@ -54,7 +61,7 @@ Windows x64 文本文档阅读器与代码编辑器。直接运行 GlassNote.exe
 
 ## 玻璃渲染
 
-Rust 通过 Tao 管理窗口，调用 RustyFiles 的 [rf-glass 指定版本](https://github.com/gelenmedya/rustyfiles/tree/ef1bb6a6e28c8a36db47745cf823df3bd2cbafc5/crates/rf-glass)。磨砂、折射、饱和度、染色强度直接调用 LookParams，界面色调和遮罩在透明 WebView2 层实现。编辑区使用内置 CodeMirror 6，工具图标使用 Lucide。
+Rust 通过 Tao 管理窗口，调用 RustyFiles 的 [rf-glass 指定版本](https://github.com/gelenmedya/rustyfiles/tree/63fc05072b71a05a74ba8441cfd3857201500262/crates/rf-glass)。磨砂、折射、饱和度、染色强度直接调用 LookParams，界面色调和遮罩在透明 WebView2 层实现。编辑区使用内置 CodeMirror 6，工具图标使用 Lucide。
 
 rf-glass 在本机捕获并渲染窗口后方的桌面。兼容模式可能使窗口在截图、录屏或屏幕共享中不可见，必要时请关闭玻璃。渲染失败时自动使用纯色背景。README 展示图将 WebView2 分栏界面与 rf-glass 离屏渲染的湖景合成。实际效果随窗口后方的内容及玻璃设置而变化。
 
@@ -73,3 +80,5 @@ cargo clippy --release --locked --all-targets -- -D warnings
 
 运行 node tools/windows.mjs 测试多窗口拖出、左右分栏、重启恢复和未命名草稿转移，使用 WebView2 调试端口 49372。运行 node tools/features.mjs 检查窗口恢复、折叠、换行与图标，测试使用独立目录与 WebView2 调试端口 49368。图标已经预生成。重新绘制时，在 Windows 上安装 Pillow、resvg-py、fonttools 并运行 python tools/formats.py，再运行 npm.cmd run build 和 cargo build --release --locked。用 .\tools\check-icons.ps1 验证 ICO 文件与 EXE 资源。运行 python tools/package.py 生成并核对便携包、源码包和图标包。
 
+
+运行 node tools/release.mjs 可检查 0.4.0 排版、菜单、玻璃开关、版本检查与偏好持久化，测试需要本机图形桌面，并会查询 GitHub。安装 Inno Setup 6.5 或更高版本后，运行 ISCC.exe installer\GlassNote.iss 生成安装程序。

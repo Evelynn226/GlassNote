@@ -76,6 +76,36 @@ pub fn fonts() -> BTreeSet<String> {
     out
 }
 
+pub fn cloak(hwnd: isize, hidden: bool) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMWA_CLOAK, DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute,
+    };
+    let flag = hidden as i32;
+    let set = |attr| unsafe {
+        DwmSetWindowAttribute(hwnd as _, attr, (&flag as *const i32).cast(), 4) >= 0
+    };
+    if hidden {
+        set(DWMWA_TRANSITIONS_FORCEDISABLED as _);
+    }
+    let ok = set(DWMWA_CLOAK as _);
+    if !hidden {
+        set(DWMWA_TRANSITIONS_FORCEDISABLED as _);
+    }
+    ok
+}
+pub fn lens(hwnd: isize, v: &Value) {
+    let slot = if v["settings"] == true { 1 } else { 0 };
+    let lens = serde_json::from_value::<[f32; 4]>(v["rect"].clone())
+        .ok()
+        .map(|rect| rf_glass::LensSpec {
+            key: 1,
+            rect,
+            clip: rect,
+            radius: v["radius"].as_f64().unwrap_or(13.) as f32,
+        });
+    rf_glass::set_lens(hwnd, slot, lens, false);
+}
+
 pub fn look(hwnd: isize, v: &Value) {
     let dark = v["dark"] == true;
     let dwm = |id, n: i32| unsafe {
@@ -92,13 +122,13 @@ pub fn look(hwnd: isize, v: &Value) {
         rf_glass::detach(hwnd);
         return;
     }
-    let number = |k: &str| v[k].as_f64().unwrap_or(55.) as f32;
+    let number = |k: &str, default| v[k].as_f64().unwrap_or(default) as f32;
     rf_glass::set_look(
         rf_glass::LookParams {
-            frost: number("frost"),
-            tint: number("tint"),
-            saturation: number("saturation"),
-            refraction: number("refraction"),
+            frost: number("frost", 64.),
+            tint: number("tint", 54.),
+            saturation: number("saturation", 62.),
+            refraction: number("refraction", 67.),
         }
         .clamped(),
     );

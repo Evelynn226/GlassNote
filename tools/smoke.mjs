@@ -172,8 +172,8 @@ try {
   assert.equal(store.tabs.length, 2);
   assert.equal(store.recent.length, 2);
   assert.equal(store.settings.frost, 0);
-  assert.equal(store.settings.codeSize, 17);
-  assert.equal(store.settings.uiSize, 15);
+  assert.equal(store.settings.codeSize, 13);
+  assert.equal(store.settings.uiSize, 13);
   await launch([]);
   await page.waitForSelector("#tabs .tab:nth-child(3)");
   await delay(340);
@@ -213,3 +213,4 @@ try {
   await browser?.close();
   if (app?.exitCode === null) app.kill();
 }
+

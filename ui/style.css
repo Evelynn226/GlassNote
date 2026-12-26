@@ -1,8 +1,10 @@
 :root {
   --uiFont: "Microsoft YaHei UI";
-  --uiSize: 14px;
+  --uiSize: 12px;
   --codeFont: Consolas;
-  --codeSize: 16px;
+  --codeSize: 12px;
+  --lineHeight: 1.6;
+  --spacing: 0px;
   --hue: 183;
   --wash: 0.68;
   --ink: #252d29;
@@ -58,15 +60,7 @@
 body {
   margin: 0;
   height: 100vh;
-  display: flex;
-  flex-direction: column;
   overflow: hidden;
-  background: linear-gradient(
-    115deg,
-    var(--veil),
-    rgb(var(--paper) / calc(var(--wash) * 0.84)),
-    var(--veil)
-  );
   font:
     var(--uiSize)/1.5 var(--uiFont),
     "Microsoft YaHei UI",
@@ -74,6 +68,17 @@ body {
   color: var(--ink);
   user-select: none;
   accent-color: var(--accent);
+}
+#workspace {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background: linear-gradient(
+    115deg,
+    var(--veil),
+    rgb(var(--paper) / calc(var(--wash) * 0.84)),
+    var(--veil)
+  );
 }
 .solid body {
   background-color: var(--base);
@@ -512,6 +517,42 @@ dialog,
   max-height: calc(100vh - 24px);
   overflow: auto;
 }
+:root:not(.solid) :is(#popup, aside, dialog, #editor .cm-panels) {
+  background: linear-gradient(
+    135deg,
+    rgb(var(--paper) / 0.87),
+    rgb(var(--paper) / 0.79)
+  );
+  backdrop-filter: blur(19px) saturate(135%);
+  box-shadow:
+    var(--shadow),
+    inset 0 1px #ffffff26;
+}
+:root:not(.solid) :is(#popup, aside) :is(kbd, small, output) {
+  color: color-mix(in srgb, var(--ink) 42%, var(--muted));
+}
+.aboutBrand,
+.updateActions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.aboutBrand {
+  font-size: 1.18em;
+  font-weight: 650;
+}
+.aboutBrand svg {
+  width: 32px;
+  height: 32px;
+}
+#updateMessage {
+  display: block;
+  min-height: 2.6em;
+  overflow-wrap: anywhere;
+  padding-bottom: 12px;
+}
 #popup button {
   width: 100%;
   justify-content: flex-start;
@@ -732,10 +773,11 @@ dialog p {
 }
 #editor .cm-scroller {
   font-family: var(--codeFont), "Microsoft YaHei UI", monospace;
-  line-height: 1.62;
+  line-height: var(--lineHeight);
   overflow: auto;
 }
 #editor .cm-content {
+  letter-spacing: var(--spacing);
   caret-color: var(--accent);
   padding: 13px 0;
 }
@@ -910,7 +952,7 @@ header {
 .foldMark.closed:before {
   content: "";
   position: absolute;
-  top: 0.81em;
+  top: 0.5lh;
   left: 50%;
   transform: translate(-50%, -50%);
   width: 0.7em;
@@ -937,11 +979,11 @@ header {
   opacity: 0.52;
 }
 .foldMark.open:after {
-  top: calc(1.16em + 1px);
+  top: calc(0.5lh + 0.35em + 1px);
 }
 .foldMark.tail:after {
   bottom: auto;
-  height: 0.81em;
+  height: 0.5lh;
   border-bottom: 1px solid;
 }
 #editor .cm-foldPlaceholder {

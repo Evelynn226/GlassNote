@@ -37,7 +37,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Layers,
+  Info,
   Ellipsis,
   LockKeyhole,
   PanelTop,
@@ -84,7 +84,7 @@ const icons = {
   Check,
   ChevronDown,
   ChevronRight,
-  Layers,
+  Info,
   Ellipsis,
   LockKeyhole,
   PanelTop,
@@ -164,8 +164,12 @@ const defaults = {
   hue: 183,
   uiFont: "Microsoft YaHei UI",
   codeFont: "Consolas",
-  uiSize: 14,
-  codeSize: 16,
+  uiSize: 12,
+  codeSize: 12,
+  lineHeight: 1.6,
+  spacing: 0,
+  autoUpdate: true,
+  typographyVersion: 1,
   tabSize: 4,
   restore: true,
   remember: true,
@@ -174,6 +178,10 @@ const defaults = {
   folds: true,
   lines: true,
 };
+let version = "",
+  updateMessage = "",
+  checking = false,
+  available = false;
 let s = { ...defaults },
   docs = [],
   active = null,
@@ -344,7 +352,7 @@ function stats() {
     area = $("#info");
   area.replaceChildren();
   if (!d) {
-    area.append(el("span", "", "GlassNote  0.3.0"));
+    area.append(el("span", "", "GlassNote  " + version));
     return;
   }
   const { doc, selection } = d.view.state,
@@ -956,6 +964,9 @@ const actions = {
   eol: ["换行符"],
   theme: ["切换深浅色模式", "", "Moon"],
   settings: ["设置", "Ctrl+,", "Settings2"],
+  about: ["关于 GlassNote", "", "Info"],
+  check: ["检查更新", "", "Cloud"],
+  homepage: ["项目主页", "", "ExternalLink"],
   home: ["起始页", "", "House"],
   clear: ["清空记录"],
   min: ["最小化", "", "Minus"],
@@ -1026,6 +1037,7 @@ const menus = {
     ],
   ],
   format: ["格式", ["encoding", "decode", "eol", "language"]],
+  help: ["帮助", ["homepage", "check", "-", "about"]],
 };
 const requires =
   "save saveAs reload copyPath close others undo redo cut copy paste selectAll blank trim dedup find replace goto lock encoding decode language eol split swap mirror detach toggleFold foldAll unfoldAll".split(
@@ -1041,6 +1053,7 @@ function button(act, label = "", glyph) {
 }
 function hideMenu() {
   $("#popup").hidden = true;
+  panelLens(false);
   document
     .querySelectorAll("#menus .selected")
     .forEach((x) => x.classList.remove("selected"));
@@ -1084,6 +1097,7 @@ function showMenu(entries, anchor, heading) {
     Math.max(6, Math.min(rect.bottom + 5, innerHeight - box.offsetHeight - 6)) +
     "px";
   box.querySelector(".checked")?.scrollIntoView({ block: "nearest" });
+  panelLens(false);
 }
 function popup(list, anchor) {
   showMenu(
@@ -1151,6 +1165,7 @@ function renderRecent() {
 }
 function showSettings(show) {
   $("#overlay").hidden = !show;
+  panelLens(true);
   if (show) {
     hideMenu();
     Promise.all([call("formats"), call("menu")])
@@ -1164,6 +1179,7 @@ function showSettings(show) {
       })
       .catch((e) => toast(e.message));
     fields();
+    $("#fields").scrollTop = 0;
     if (!fonts.length)
       call("fonts").then((list) => {
         fonts = list;
@@ -1175,6 +1191,18 @@ const media = matchMedia("(prefers-color-scheme: dark)");
 const dark = () => s.theme === "dark" || (s.theme === "auto" && media.matches);
 function apply(refresh = true) {
   const root = document.documentElement;
+  for (const [key, min, max] of [
+    ["uiSize", 10, 15],
+    ["codeSize", 8, 18],
+    ["lineHeight", 1.2, 2.4],
+    ["spacing", 0, 4],
+  ]) {
+    s[key] = Number.isFinite(s[key])
+      ? Math.max(min, Math.min(max, s[key]))
+      : defaults[key];
+  }
+  root.style.setProperty("--lineHeight", s.lineHeight);
+  root.style.setProperty("--spacing", s.spacing + "px");
   root.classList.toggle("dark", dark());
   for (const k of ["ui", "code"]) {
     root.style.setProperty("--" + k + "Font", JSON.stringify(s[k + "Font"]));
@@ -1183,6 +1211,12 @@ function apply(refresh = true) {
   root.style.setProperty("--wash", s.wash / 100);
   root.style.setProperty("--hue", s.hue);
   post("look", { ...s, dark: dark() });
+  if (ready && s.glass && lastStatus.state !== "running") status();
+  if (!s.glass) {
+    lastStatus = { state: "off" };
+    clearTimeout(statusTimer);
+    engine();
+  }
   $('[data-act="theme"]').replaceChildren(icon(dark() ? "Sun" : "Moon"));
   for (const b of document.querySelectorAll('[data-act="wrap"]'))
     b.classList.toggle("selected", s.wrap);
@@ -1197,6 +1231,7 @@ media.onchange = () => apply();
 function engine() {
   const running = lastStatus.state === "running";
   document.documentElement.classList.toggle("solid", !running || !s.glass);
+  if (!running || !s.glass) $("#workspace").style.clipPath = "";
   const name = !s.glass
     ? "玻璃已关闭"
     : running
@@ -1210,14 +1245,98 @@ function engine() {
       : running
         ? "实时玻璃已开启"
         : name;
-  $("#engine").replaceChildren(button("settings", name, "Layers"));
-  $("#engine").title = label;
-  $("#engine button").title = label;
   if ($("#glassStatus")) $("#glassStatus").textContent = label;
 }
+function panelLens(settings) {
+  const panel = $(settings ? "aside" : "#popup");
+  const r = panel.getBoundingClientRect(),
+    d = devicePixelRatio;
+  // Cut the editor out beneath the panel so the native lens can show
+  // through without a second layer of text competing with menu labels.
+  const area = $("#workspace");
+  const box = (
+    !$("#popup").hidden ? $("#popup") : $("aside")
+  ).getBoundingClientRect();
+  if (!box.width || !s.glass || lastStatus.state !== "running")
+    area.style.clipPath = "";
+  else {
+    const { left: x, top: y, right: b, bottom: c } = box;
+    area.style.clipPath = `path(evenodd,"M0 0H${innerWidth}V${innerHeight}H0Z M${x + 13} ${y}H${b - 13}a13 13 0 0 1 13 13V${c - 13}a13 13 0 0 1 -13 13H${x + 13}a13 13 0 0 1 -13 -13V${y + 13}a13 13 0 0 1 13 -13Z")`;
+  }
+  post("lens", {
+    settings,
+    rect:
+      r.width && r.height
+        ? [r.x * d, r.y * d, r.width * d, r.height * d]
+        : null,
+    radius: 13 * d,
+  });
+}
+let statusTimer,
+  polling = false,
+  attempts = 0;
 async function status() {
+  if (polling) return;
+  polling = true;
+  clearTimeout(statusTimer);
+  const old = lastStatus.state;
   lastStatus = await call("status");
+  polling = false;
   engine();
+  if (old !== lastStatus.state && lastStatus.state === "running") {
+    panelLens(false);
+    panelLens(true);
+  }
+  if (s.glass && lastStatus.state === "starting") attempts++;
+  else attempts = 0;
+  if (s.glass)
+    statusTimer = setTimeout(status, attempts && attempts < 45 ? 24 : 1800);
+}
+function updateLabel() {
+  if (!$("#updateMessage")) return;
+  $("#updateMessage").textContent = updateMessage;
+  $("#checkNow").disabled = checking;
+  $("#releasePage").hidden = !available;
+  if ($("#checkNow").matches(":focus"))
+    $("#updateMessage").scrollIntoView({ block: "nearest" });
+}
+async function checkUpdates(automatic = false) {
+  if (checking || (automatic && !s.autoUpdate)) return;
+  checking = true;
+  updateMessage = "正在检查 GitHub 上的稳定版本…";
+  updateLabel();
+  try {
+    const result = await call("updates");
+    available = result.available;
+    updateMessage = available
+      ? "发现新版本 " + result.tag
+      : result.missing
+        ? "暂未找到公开发布的稳定版本。"
+        : "没有可用更新。GitHub 最新稳定版为 " + result.tag + "。";
+    if (automatic && available && s.autoUpdate)
+      enqueue(async () => {
+        if (
+          await ask(
+            "发现新版本",
+            updateMessage + "，是否前往 GitHub 查看更新？",
+            [
+              [true, "查看发布页"],
+              [null, "稍后"],
+            ],
+          )
+        )
+          await call("homepage", { releases: true });
+      });
+  } catch (e) {
+    updateMessage = "检查失败，请稍后重试。 " + e.message;
+  } finally {
+    checking = false;
+    updateLabel();
+  }
+}
+function showAbout() {
+  showSettings(true);
+  $("#about").scrollIntoView({ block: "start" });
 }
 function fillFonts() {
   for (const k of ["uiFont", "codeFont"]) {
@@ -1237,7 +1356,7 @@ function fields() {
     h.prepend(icon(glyph));
     box.append(h);
   };
-  const field = (k, label, opts, min, max) => {
+  const field = (k, label, opts, min, max, step = 1) => {
     const row = el("label", "setting"),
       control = el(Array.isArray(opts) ? "select" : "input");
     control.id = k;
@@ -1253,6 +1372,7 @@ function fields() {
       control.type = "range";
       control.min = min;
       control.max = max;
+      control.step = step;
       control.value = s[k];
       value.textContent = s[k];
     } else {
@@ -1324,6 +1444,7 @@ function fields() {
         ),
       );
       if (k === "glass") {
+        attempts = 0;
         engine();
         status();
       }
@@ -1367,9 +1488,11 @@ function fields() {
   box.append(reset);
   heading("字体与排版", "Type");
   field("uiFont", "软件字体", []);
-  field("uiSize", "软件字号", "range", 12, 19);
+  field("uiSize", "软件字号", "range", 10, 15);
   field("codeFont", "代码字体", []);
-  field("codeSize", "代码字号", "range", 10, 36);
+  field("codeSize", "代码字号", "range", 8, 18);
+  field("lineHeight", "行间距（倍）", "range", 1.2, 2.4, 0.1);
+  field("spacing", "字间距（px）", "range", 0, 4, 0.1);
   fillFonts();
   field("tabSize", "缩进空格数", [2, 4, 8]);
   field("wrap", "自动换行");
@@ -1419,6 +1542,32 @@ function fields() {
       "注册后由 Windows 确认默认打开方式。若系统没有批量设置选项，请在 GlassNote 页面按扩展名选择。",
     ),
   );
+  heading("关于 GlassNote", "Info");
+  box.lastElementChild.id = "about";
+  const name = el("div", "aboutBrand", "GlassNote  " + version);
+  name.prepend($("#brand svg").cloneNode(true));
+  box.append(
+    name,
+    el(
+      "small",
+      "",
+      "Windows 文本阅读器与代码编辑器 · Rust / CodeMirror 6 / rf-glass",
+    ),
+  );
+  field("autoUpdate", "启动时自动检查更新");
+  const row = el("div", "updateActions"),
+    home = button("homepage", "项目主页", "ExternalLink"),
+    check = el("button", "primary", "检查更新"),
+    releases = el("button", "", "查看发布页"),
+    msg = el("small");
+  check.id = "checkNow";
+  releases.id = "releasePage";
+  msg.id = "updateMessage";
+  check.onclick = () => checkUpdates();
+  releases.onclick = () => enqueue(() => call("homepage", { releases: true }));
+  row.append(check, home, releases);
+  box.append(row, msg);
+  updateLabel();
 }
 
 async function action(k, anchor = $("#brand")) {
@@ -1544,13 +1693,23 @@ async function action(k, anchor = $("#brand")) {
     case "settings":
       showSettings($("#overlay").hidden);
       break;
+    case "about":
+      showAbout();
+      break;
+    case "check":
+      showAbout();
+      checkUpdates();
+      break;
+    case "homepage":
+      await call("homepage");
+      break;
     case "zoomIn":
     case "zoomOut":
     case "zoomReset":
       s.codeSize =
         k === "zoomReset"
-          ? 16
-          : Math.max(10, Math.min(36, s.codeSize + (k === "zoomIn" ? 1 : -1)));
+          ? defaults.codeSize
+          : Math.max(8, Math.min(18, s.codeSize + (k === "zoomIn" ? 1 : -1)));
       apply();
       break;
     case "choose":
@@ -1615,6 +1774,16 @@ async function action(k, anchor = $("#brand")) {
   }
 }
 function setup() {
+  const panelObserver = new ResizeObserver(() => {
+    panelLens(false);
+    panelLens(true);
+  });
+  panelObserver.observe($("#popup"));
+  panelObserver.observe($("aside"));
+  window.addEventListener("resize", () => {
+    panelLens(true);
+    panelLens(false);
+  });
   for (const i of document.querySelectorAll("[data-icon]"))
     i.replaceWith(icon(i.dataset.icon));
   for (const [k, [name]] of Object.entries(menus))
@@ -1744,9 +1913,12 @@ function setup() {
   );
 }
 async function init() {
+  // Restore dialogs and slow disks must not strand a cloaked window.
+  const fallback = setTimeout(() => post("reveal"), 900);
   setup();
   setupDivider();
   const config = await call("init");
+  version = config.version;
   window.receive({ event: "size", max: config.max });
   encodings = config.encodings;
   registered = config.menu;
@@ -1754,11 +1926,20 @@ async function init() {
   formatCount = config.count;
   const store = config.store || {};
   Object.assign(s, store.settings);
+  if (
+    !store.settings?.typographyVersion &&
+    s.uiSize === 14 &&
+    s.codeSize === 16
+  ) {
+    s.uiSize = defaults.uiSize;
+    s.codeSize = defaults.codeSize;
+  }
   recent = s.remember ? store.recent || [] : [];
   sharedState = JSON.stringify([s, recent]);
   setRatio(store.ratio || 0.5);
   apply();
   activate(null);
+  status();
   if (config.transfer) {
     try {
       receiveTab(config.transfer);
@@ -1784,7 +1965,34 @@ async function init() {
   await openMany(config.paths);
   ready = true;
   later();
-  status();
-  setInterval(status, 1800);
+  const start = performance.now();
+  const show = () => {
+    if (
+      s.glass &&
+      (!lastStatus.state || lastStatus.state === "starting") &&
+      performance.now() - start < 200
+    ) {
+      setTimeout(show, 16);
+      return;
+    }
+    clearTimeout(fallback);
+    post("reveal");
+  };
+  let scheduled = false;
+  const afterPaint = () => {
+    if (!scheduled) {
+      scheduled = true;
+      show();
+    }
+  };
+  const paint = setTimeout(afterPaint, 80);
+  requestAnimationFrame(() =>
+    requestAnimationFrame(() => {
+      clearTimeout(paint);
+      afterPaint();
+    }),
+  );
+  if (!config.transfer && s.autoUpdate)
+    setTimeout(() => checkUpdates(true), 3500);
 }
 enqueue(init);
