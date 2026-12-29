@@ -9,11 +9,15 @@ use windows_sys::Win32::Networking::WinHttp::*;
 const HOME: &str = "https://github.com/Evelynn226/GlassNote";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-pub fn open(releases: bool) -> Result<Value> {
+pub fn homepage(releases: bool) -> String {
     let mut url = HOME.to_string();
     if releases {
         url.push_str("/releases");
     }
+    url
+}
+pub fn browse(url: &str) -> Result<()> {
+    ensure!(crate::links::validated(url).is_some(), "不支持此链接");
     let wide: Vec<_> = url.encode_utf16().chain([0]).collect();
     let status = unsafe {
         windows_sys::Win32::UI::Shell::ShellExecuteW(
@@ -26,7 +30,7 @@ pub fn open(releases: bool) -> Result<Value> {
         )
     };
     ensure!(status as isize > 32, "无法打开浏览器，请访问 {url}");
-    Ok(Value::Null)
+    Ok(())
 }
 
 struct Handle(*mut c_void);

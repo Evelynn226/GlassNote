@@ -1,0 +1,1 @@
+Based on gelenmedya/rf-gpui 49ca46f4a5729db2d66ed6e9b6d2d399288f1084, Apache-2.0. Standalone manifest and DirectWrite character spacing via the private gnsp font feature in src/direct_write.rs (tenths of a pixel). The DirectWrite font lookup also handles legacy Win32 family names and full face names from the settings picker. Re-exports the Windows renderer’s popup_glass helper.

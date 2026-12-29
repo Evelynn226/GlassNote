@@ -1,12 +1,5 @@
-use serde_json::{Value, json};
-use tao::{
-    dpi::{LogicalSize, PhysicalPosition, PhysicalSize},
-    monitor::MonitorHandle,
-    platform::windows::MonitorHandleExtWindows,
-    window::{Window, WindowBuilder},
-};
-use windows_sys::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITORINFO};
-
+use super::*;
+use gpui::WindowBounds;
 // Limit the restored size as a pair to preserve its aspect ratio after a change
 // in display resolution or DPI. Minimum usable dimensions take precedence.
 fn fit(w: f64, h: f64, aw: f64, ah: f64) -> (f64, f64) {
@@ -17,81 +10,69 @@ fn fit(w: f64, h: f64, aw: f64, ah: f64) -> (f64, f64) {
     )
 }
 
-pub fn restore(
-    builder: WindowBuilder,
-    display: Option<MonitorHandle>,
-    saved: &Value,
-) -> WindowBuilder {
-    let Some(m) = display else {
-        return builder.with_inner_size(LogicalSize::new(1120., 756.));
+pub fn restore(saved: &Value, cx: &App) -> WindowBounds {
+    let display = cx
+        .displays()
+        .into_iter()
+        .find(|d| {
+            d.uuid()
+                .is_ok_and(|v| v.to_string() == get(saved, "monitor"))
+        })
+        .or_else(|| cx.primary_display());
+    let Some(d) = display else {
+        return WindowBounds::centered(None, size(px(1120.), px(756.)), cx);
     };
-    let mut origin = m.position();
-    let mut area = m.size();
-    let mut info = MONITORINFO {
-        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        ..Default::default()
-    };
-    // The work area excludes taskbars, including ones docked at the top or left.
-    if unsafe { GetMonitorInfoW(m.hmonitor() as _, &mut info) } != 0 {
-        let r = info.rcWork;
-        origin = PhysicalPosition::new(r.left, r.top);
-        area = PhysicalSize::new((r.right - r.left) as u32, (r.bottom - r.top) as u32);
-    }
-    let dpi = m.scale_factor();
-    let avail = area.to_logical::<f64>(dpi);
+    let r = d.visible_bounds();
+    let (aw, ah) = (
+        f32::from(r.size.width) as f64,
+        f32::from(r.size.height) as f64,
+    );
     let (w, h) = fit(
         saved["width"].as_f64().unwrap_or(1120.).max(1.),
         saved["height"].as_f64().unwrap_or(756.).max(1.),
-        avail.width,
-        avail.height,
+        aw,
+        ah,
     );
-    let size = LogicalSize::new(w, h).to_physical::<u32>(dpi);
-    let offset = |key: &str, space: u32| {
-        let delta = if m.name().as_deref() == saved["monitor"].as_str() {
-            saved[key].as_f64()
-        } else {
-            None
-        };
-        delta
-            .map(|v| (v * dpi).round() as i32)
-            .unwrap_or((space / 2) as i32)
-            .clamp(0, space as i32)
+    let offset = |key: &str, max: f64| {
+        px(saved[key]
+            .as_f64()
+            .unwrap_or(max / 2.)
+            .clamp(0., max.max(0.)) as f32)
     };
-    let x = origin.x + offset("left", area.width.saturating_sub(size.width));
-    let y = origin.y + offset("top", area.height.saturating_sub(size.height));
-    builder
-        .with_min_inner_size(LogicalSize::new(
-            680_f64.min(avail.width),
-            450_f64.min(avail.height),
-        ))
-        .with_position(PhysicalPosition::new(x, y))
-        .with_inner_size(size)
+    let bounds = Bounds::new(
+        r.origin + point(offset("left", aw - w), offset("top", ah - h)),
+        size(px(w as f32), px(h as f32)),
+    );
+    if saved["maximized"] == true {
+        WindowBounds::Maximized(bounds)
+    } else {
+        WindowBounds::Windowed(bounds)
+    }
 }
-pub fn capture(win: &Window, saved: &mut Value) {
-    if win.is_minimized() {
+pub fn capture(w: &Window, id: isize, geo: &mut Value, cx: &App) {
+    if unsafe { IsIconic(id as _) } != 0 {
         return;
     }
-    if win.is_maximized() {
-        saved["maximized"] = json!(true);
-        return;
-    }
-    let size = win.inner_size().to_logical::<f64>(win.scale_factor());
-    if size.width < 1. || size.height < 1. {
-        return;
-    }
-    *saved = json!({"width":size.width,"height":size.height,"maximized":false});
-    if let (Some(m), Ok(p)) = (win.current_monitor(), win.outer_position()) {
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            ..Default::default()
+    if w.is_maximized() {
+        *geo = if geo.is_object() {
+            geo.clone()
+        } else {
+            json!({})
         };
-        if unsafe { GetMonitorInfoW(m.hmonitor() as _, &mut info) } != 0 {
-            saved["monitor"] = json!(m.name());
-            saved["left"] = json!(f64::from(p.x - info.rcWork.left) / m.scale_factor());
-            saved["top"] = json!(f64::from(p.y - info.rcWork.top) / m.scale_factor());
-        }
+        geo["maximized"] = json!(true);
+        return;
+    }
+    let b = w.bounds();
+    if b.size.width < px(100.) || b.size.height < px(100.) {
+        return;
+    }
+    if let Some(d) = w.display(cx) {
+        let origin = b.origin - d.visible_bounds().origin;
+        *geo = json!({"monitor":d.uuid().ok().map(|v|v.to_string()),"width":f32::from(b.size.width),"height":f32::from(b.size.height),
+            "left":f32::from(origin.x),"top":f32::from(origin.y),"maximized":false});
     }
 }
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -93,19 +93,6 @@ pub fn cloak(hwnd: isize, hidden: bool) -> bool {
     }
     ok
 }
-pub fn lens(hwnd: isize, v: &Value) {
-    let slot = if v["settings"] == true { 1 } else { 0 };
-    let lens = serde_json::from_value::<[f32; 4]>(v["rect"].clone())
-        .ok()
-        .map(|rect| rf_glass::LensSpec {
-            key: 1,
-            rect,
-            clip: rect,
-            radius: v["radius"].as_f64().unwrap_or(13.) as f32,
-        });
-    rf_glass::set_lens(hwnd, slot, lens, false);
-}
-
 pub fn look(hwnd: isize, v: &Value) {
     let dark = v["dark"] == true;
     let dwm = |id, n: i32| unsafe {
@@ -123,12 +110,14 @@ pub fn look(hwnd: isize, v: &Value) {
         return;
     }
     let number = |k: &str, default| v[k].as_f64().unwrap_or(default) as f32;
+    // rf-glass checks each HWND independently, including restored startup windows.
+    rf_glass::set_flat_maximized(v["flatMaximized"] != false);
     rf_glass::set_look(
         rf_glass::LookParams {
-            frost: number("frost", 64.),
-            tint: number("tint", 54.),
-            saturation: number("saturation", 62.),
-            refraction: number("refraction", 67.),
+            frost: number("frost", 60.),
+            tint: number("tint", 35.),
+            saturation: number("saturation", 50.),
+            refraction: number("refraction", 40.),
         }
         .clamped(),
     );
@@ -216,39 +205,5 @@ pub fn monitor(
             }
         }
         std::thread::sleep(Duration::from_millis(480));
-    }
-}
-
-// Only called by the explicit Paste menu action. WebView2's about:blank origin
-// does not consistently support the asynchronous Clipboard API.
-pub fn clipboard_text() -> Result<String> {
-    use windows_sys::Win32::System::{DataExchange::*, Memory::*};
-    struct Guard;
-    impl Drop for Guard {
-        fn drop(&mut self) {
-            unsafe {
-                CloseClipboard();
-            }
-        }
-    }
-    // CF_UNICODETEXT is a system-owned null-terminated UTF-16 buffer. Keep
-    // it locked while borrowing and copy the text before closing the clipboard.
-    unsafe {
-        anyhow::ensure!(
-            OpenClipboard(std::ptr::null_mut()) != 0,
-            "剪贴板正忙，请重试"
-        );
-        let _guard = Guard;
-        let handle = GetClipboardData(13);
-        anyhow::ensure!(!handle.is_null(), "剪贴板中没有文本");
-        let len = GlobalSize(handle) / 2;
-        anyhow::ensure!(len <= document::LIMIT as usize, "剪贴板内容过大");
-        let raw = GlobalLock(handle) as *const u16;
-        anyhow::ensure!(!raw.is_null(), "无法获取剪贴板文本");
-        let words = std::slice::from_raw_parts(raw, len);
-        let text =
-            String::from_utf16_lossy(&words[..words.iter().position(|&w| w == 0).unwrap_or(len)]);
-        GlobalUnlock(handle);
-        Ok(text)
     }
 }

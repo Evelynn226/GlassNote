@@ -1,6 +1,6 @@
 [package]
 name = "GlassNote"
-version = "0.4.0"
+version = "1.0.0"
 edition = "2024"
 description = "GlassNote · Windows 文本阅读与代码编辑器"
 
@@ -11,11 +11,24 @@ encoding_rs = "0.8"
 rf-glass = { git = "https://github.com/gelenmedya/rustyfiles", rev = "63fc05072b71a05a74ba8441cfd3857201500262" }
 rfd = "0.18"
 serde_json = "1"
-tao = "0.38"
+gpui = { version="=0.3.0", default-features=false,features=["image"] }
+gpui_platform_windows = {path="vendor/gpui_platform_windows", default-features=false, features=["d3d11","windows-manifest"]}
+tree-sitter-ini="1.4"
+tree-sitter-xml="0.7"
+tree-sitter-powershell="0.26"
+gpui_sum_tree="=0.3.0"
+gpui-base = "=1.0.0"
+gpui-kit-assets = {version="=1.0.0", features=["bundled"]}
+gpui-component = { version="=1.0.0", features=["tree-sitter-rust","tree-sitter-python","tree-sitter-javascript","tree-sitter-typescript","tree-sitter-cpp","tree-sitter-csharp","tree-sitter-java","tree-sitter-go","tree-sitter-kotlin","tree-sitter-html","tree-sitter-css","tree-sitter-markdown","tree-sitter-sql","tree-sitter-php","tree-sitter-yaml","tree-sitter-toml","tree-sitter-bash","tree-sitter-ruby","tree-sitter-lua","tree-sitter-swift"] }
+raw-window-handle="0.6"
+async-channel="2"
+regex="1"
+url="2"
+ureq = {version="3", features=["rustls"]}
 tempfile = "3"
 winreg = "0.56"
-wry = { version = "0.58", default-features = false }
-windows-sys = {version="0.61", features=["Win32_Networking_WinHttp","Win32_UI_Shell","Win32_Graphics_Dwm","Win32_Graphics_Gdi","Win32_UI_WindowsAndMessaging","Win32_System_DataExchange","Win32_System_Memory"]}
+
+windows-sys = {version="0.61", features=["Win32_Networking_WinHttp","Win32_UI_Shell","Win32_Graphics_Dwm","Win32_Graphics_Gdi","Win32_UI_WindowsAndMessaging","Win32_System_LibraryLoader","Win32_UI_Input_KeyboardAndMouse"]}
 
 [build-dependencies]
 winresource = "0.1"
@@ -26,3 +39,20 @@ strip = true
 [profile.dev]
 debug = 0
 
+
+[patch.crates-io]
+gpui_derive_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+gpui = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+gpui-macros = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+gpui_renderer_d3d11 = { path = "vendor/gpui_renderer_d3d11" }
+gpui_scheduler = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+gpui_shared_string = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+gpui_util = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+gpui_http_client = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+gpui_refineable = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+gpui_sum_tree = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+accesskit_windows = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }
+
+
+
+gpui-component = { git = "https://github.com/gelenmedya/rf-gpui", rev = "49ca46f4a5729db2d66ed6e9b6d2d399288f1084" }

@@ -116,34 +116,50 @@ fn update(root: &RegKey, exe: &str, enable: Option<bool>) -> Result<bool> {
             .is_ok_and(|s| s == icon))
 }
 
+pub fn icon(name: &str) -> String {
+    let ext = name.rsplit('.').next().unwrap_or("");
+    let i = extensions()
+        .find(|(e, _)| e.eq_ignore_ascii_case(ext))
+        .map_or(0, |(_, i)| i - 101);
+    format!("formats/{}.png", FORMATS.lines().nth(i).unwrap_or("txt"))
+}
+
+pub fn tab_icon(name: &str) -> &'static str {
+    let suffix = name.rsplit_once('.').map_or("", |(_, suffix)| suffix);
+    let lower = suffix.to_ascii_lowercase();
+    let ext = lower.as_str();
+    include!(concat!(env!("OUT_DIR"), "/tab_icons.rs"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn includes_all_editor_extensions() {
-        let listed = include_str!("../ui/editor.js")
-            .split_once("export const languages = {")
-            .unwrap()
-            .1
-            .split_once("export const detectLanguage")
-            .unwrap()
-            .0;
         let names: std::collections::HashSet<_> = extensions().map(|(suffix, _)| suffix).collect();
         assert_eq!(names.len(), count());
-        for line in listed.lines() {
-            if let Some((_, s)) = line.split_once('"') {
-                let value = s.split('"').next().unwrap();
-                if value
-                    .chars()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == ' ')
-                {
-                    for suffix in value.split_whitespace() {
-                        assert!(names.contains(suffix), "{suffix}")
-                    }
-                }
+        for (_, _, suffixes) in crate::syntax::LANG {
+            for suffix in suffixes.split_whitespace() {
+                assert!(names.contains(suffix), "{suffix}");
             }
         }
         assert!(names.contains("tsx") && names.contains("psd1") && names.contains("jsonc"));
+    }
+    #[test]
+    fn separate_tab_artwork() {
+        assert_eq!(tab_icon("README.MD"), "tabs/md.png");
+        assert_eq!(tab_icon("test.tsx"), "tabs/tsx.png");
+        assert_eq!(tab_icon("untitled"), "tabs/txt.png");
+        assert_eq!(tab_icon("index.d.TS"), "tabs/ts.png");
+        assert_eq!(tab_icon(".gitignore"), "tabs/gitignore.png");
+        assert_eq!(tab_icon("note.unknown"), "tabs/txt.png");
+        for (ext, id) in extensions() {
+            let file = format!("doc.{ext}");
+            let name = FORMATS.lines().nth(id - 101).unwrap();
+            assert_eq!(icon(&file), format!("formats/{name}.png"));
+            assert_eq!(tab_icon(&file), format!("tabs/{ext}.png"));
+            assert_eq!(tab_icon(&file.to_uppercase()), tab_icon(&file));
+        }
     }
     #[test]
     fn private_registry_tree() {

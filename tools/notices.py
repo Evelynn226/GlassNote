@@ -2,7 +2,7 @@
 import json, subprocess
 from pathlib import Path
 
-out = ["GlassNote 0.4.0 | Third-party notices",
+out = ["GlassNote 1.0.0 | Third-party notices",
        "rf-glass, RustyFiles, by Özer Güzel\nhttps://github.com/gelenmedya/rustyfiles/tree/63fc05072b71a05a74ba8441cfd3857201500262/crates/rf-glass",
        Path("assets/rf-glass-LICENSE.txt").read_text(encoding="utf-8")]
 licenses = {}
@@ -15,16 +15,15 @@ def collect(root,name,version,license):
             text=f.read_text(encoding="utf-8",errors="replace").strip()
             licenses.setdefault(text,[]).append(label)
             found=True
-    if not found and name.startswith('webview2-com'):
-        licenses.setdefault(Path("assets/webview2-rs-LICENSE.txt").read_text(encoding="utf8"),[]).append(label)
-    elif not found: print("manifest only",label)
+    if not found and (root.parent.parent / "LICENSE-APACHE").is_file() and license == "Apache-2.0":
+        licenses.setdefault((root.parent.parent / "LICENSE-APACHE").read_text(encoding="utf8").strip(),[]).append(label)
+    elif not found:
+        print("manifest only",label)
 
-out.append("\nWeb editor and user interface")
-for path,p in json.loads(Path('package-lock.json').read_text())['packages'].items():
-    if not path or not Path(path).is_dir() or p.get("dev"):continue
-    name=path.split("node_modules/")[-1]
-    if name.startswith(("@esbuild/","esbuild","playwright")):continue
-    collect(Path(path),name,p["version"],p.get("license",""))
+out.append("Native UI: rf-gpui, derived from Zed GPUI, Apache-2.0\nhttps://github.com/gelenmedya/rf-gpui/tree/49ca46f4a5729db2d66ed6e9b6d2d399288f1084")
+out.append(Path("vendor/gpui_platform_windows/GLASSNOTE.md").read_text(encoding="utf8"))
+out.append(Path("vendor/gpui_renderer_d3d11/GLASSNOTE.md").read_text(encoding="utf8"))
+out.append("Lucide icons from gpui-kit-assets (see LICENSE-LUCIDE below)\nhttps://lucide.dev/")
 out.append("\nRust dependencies (including build dependencies)")
 meta=json.loads(subprocess.check_output(["cargo","metadata","--locked","--offline","--filter-platform","x86_64-pc-windows-msvc","--format-version","1"]))
 for p in meta["packages"]:

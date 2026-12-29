@@ -2,7 +2,7 @@
   <img src="assets/note.png" width="84" alt="">
 </p>
 <h1 align="center">GlassNote</h1>
-<p align="center">用 Rust 编写的 Windows 文本阅读器与代码编辑器，支持实时玻璃背景与双栏阅读。</p>
+<p align="center">基于 Rust 和 <strong>GPUI</strong> 的 Windows 原生文本阅读器与代码编辑器，支持实时玻璃背景与双栏阅读。</p>
 <p align="center">
   <a href="./README.en.md">English</a> ·
   <a href="https://github.com/Evelynn226/GlassNote/releases">下载</a> ·
@@ -12,6 +12,10 @@
   <a href="#从源码构建">从源码构建</a>
 </p>
 
+> **GlassNote 1.0.0 全面迁移到 [GPUI](https://github.com/gelenmedya/rf-gpui)**。窗口、菜单和代码编辑区均由 GPUI 原生绘制，无需 WebView2。
+>
+> 1.0.0 实机截图　[菜单](assets/native-menu.webp) · [设置](assets/native-settings.webp) · [链接预览](assets/link-preview.webp)
+
 ![GlassNote 深色模式，左栏是环湖步道的 Markdown 笔记，右栏是估算步行时间的 Rust 代码](assets/glassnote.webp)
 
 一边看路线笔记，一边写几行代码估算每段步道的用时。把两个文件拖进 GlassNote，按 **Ctrl + 反斜杠** 即可并排阅读。只有一个文件时，右栏会显示同步的只读副本。你可以把开头的定义留在右边，在左边继续往下写。
@@ -19,7 +23,7 @@
 
 ## 玻璃效果
 
-按 **Ctrl + ,** 打开「主题与玻璃」。[RustyFiles 的 rf-glass](https://github.com/gelenmedya/rustyfiles/tree/63fc05072b71a05a74ba8441cfd3857201500262/crates/rf-glass) 在本机渲染窗口后方的画面，文字单独绘制。拖动窗口时，桌面的颜色会随之变化。
+按 **Ctrl + ,** 打开「主题与玻璃」。[RustyFiles 的 rf-glass](https://github.com/gelenmedya/rustyfiles/tree/63fc05072b71a05a74ba8441cfd3857201500262/crates/rf-glass) 在本机渲染窗口后方的画面，文字单独绘制。拖动窗口时，桌面的颜色会随之变化。菜单和设置面板的磨砂背景则来自当前窗口内的内容。默认开启「最大化时关闭边缘折射」，还原窗口后恢复原来的折射度。
 
 | 想要的效果 | 调整方法 |
 | --- | --- |
@@ -33,14 +37,15 @@
   <a href="assets/appearance.webp"><img src="assets/appearance.webp" width="49%" alt="浅色模式下的主题与玻璃设置"></a>
 </p>
 
-展示图由实际界面与 rf-glass 离屏渲染的湖景合成。点击图片可查看 3840 × 2304 原图。
+主图和上方两张展示图由 0.4.0 的实际界面与 rf-glass 离屏渲染的湖景合成。点击图片可查看 3840 × 2304 原图。
 
 > 部分系统的兼容模式会让窗口在截图、录屏或屏幕共享中不可见。需要分享时可暂时关闭玻璃。捕获不可用时，应用会回退到纯色背景。
 
 ## 阅读与编辑
 
 - **整理标签**　左右拖动调整顺序，拖到窗口外独立打开。分栏时拖动中线调宽度，双击恢复等宽。
-- **调整排版**　软件与代码字体分别设置，字号默认均为 12。软件字号 10–15，代码字号 8–18，行间距 1.2–2.4 倍，字间距 0–4 px。
+- **预览链接**　悬停在 Markdown 链接或文本中的 HTTP、HTTPS 地址上可预览目标，单击用默认浏览器打开。默认会向符合条件的网站请求标题和摘要，可在「设置 → 启动与系统」关闭联网预览。
+- **调整排版**　软件与代码字体分别设置，默认软件字号 12、代码字号 13、行间距 1.6 倍。软件字号 10–15，代码字号 8–18，行间距 1.2–2.4 倍，字间距 0–4 px。
 - **处理长文本**　自动换行处的 ↵ 只用于显示。支持代码折叠、正则查找替换、删除重复行和清除空行。
 - **跟踪外部修改**　磁盘上的文件发生变化时，可重新载入或保留当前编辑。保存前会再次检查冲突。
 - **恢复工作进度**　可记住窗口大小、已保存文件的标签顺序和分栏比例。未保存的草稿不会写入会话文件，退出前请保存。
@@ -88,7 +93,7 @@
 - [GlassNote](https://github.com/Evelynn226/GlassNote) 文本代码编辑器
 ## 从源码构建
 
-准备 Windows x64、Rust stable MSVC、Visual Studio C++ 构建工具和 Windows SDK。首次编译需联网获取依赖。仓库已包含打包后的编辑器。
+准备 Windows x64、Rust stable MSVC、Visual Studio C++ 构建工具和 Windows SDK。首次编译需联网获取依赖。GPUI 界面与编辑器会随 Rust 项目一起编译。
 
 ```powershell
 cargo build --release --locked
@@ -96,6 +101,6 @@ cargo test --release --locked
 .\target\release\GlassNote.exe
 ```
 
-修改前端 JavaScript 后，先运行 `npm.cmd ci` 和 `npm.cmd run build`，再重新编译。要生成安装包，请安装 Inno Setup 6.5 或更新版本并运行 `ISCC.exe installer\GlassNote.iss`。
+要生成安装包，请安装 Inno Setup 6.5 或更新版本并运行 `ISCC.exe installer\GlassNote.iss`。
 
 [使用指南](GUIDE.md) · [第三方软件声明](THIRD-PARTY-NOTICES.txt) · [反馈问题](https://github.com/Evelynn226/GlassNote/issues)

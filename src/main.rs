@@ -1,227 +1,249 @@
 #![windows_subsystem = "windows"]
+mod actions;
 mod document;
 mod formats;
+mod gutter;
+mod links;
+mod model;
 mod placement;
+mod syntax;
 mod system;
 mod update;
-use anyhow::{Context, Result};
+mod view;
+use anyhow::{Context as _, Result};
+use gpui::{
+    App, Bounds, Context as Cx, Div, Entity, FocusHandle, KeyDownEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Subscription,
+    Window, WindowBackgroundAppearance, WindowOptions, div, point, prelude::*, px, relative, rgb,
+    rgba, size,
+};
+use gpui_component::{
+    Root, Theme, ThemeMode,
+    input::{Editor, EditorState, Input, InputEvent, InputState, Rope, RopeExt, TabSize},
+};
+use model::*;
+use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     collections::HashMap,
     env, fs,
     path::{Path, PathBuf},
+    rc::Rc,
     sync::mpsc,
     thread,
+    time::{Duration, Instant},
 };
-use tao::{
-    event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget},
-    platform::windows::{IconExtWindows, WindowBuilderExtWindows, WindowExtWindows},
-    window::{Icon, ResizeDirection, Window, WindowBuilder, WindowId},
-};
-use wry::{DragDropEvent, WebContext, WebViewBuilder, WebViewBuilderExtWindows};
-
+use windows_sys::Win32::UI::WindowsAndMessaging::*;
+type Sender = async_channel::Sender<Msg>;
+type Shared = Rc<RefCell<Hub>>;
+type Pt = Point<Pixels>;
 enum Msg {
-    Call(WindowId, Value),
-    Send(WindowId, Value),
-    External(Value),
-    Timeout(WindowId, u64),
+    Wake(String),
+    Changed(String, String),
+    Config,
+    Tick,
+    Quit,
+    Version(Result<Value>, bool),
+    Preview(String, Option<links::Meta>),
+    Loaded(Value, Result<Value>),
+    RestoreDone(Value),
+    Error(String),
+    Dialog(Option<Op>),
 }
-fn string<'a>(v: &'a Value, k: &str) -> &'a str {
-    v[k].as_str().unwrap_or_default()
+struct Slot {
+    tx: Sender,
+    snapshot: Value,
+    paths: Vec<(String, String)>,
 }
-fn reply(id: &Value, r: Result<Value>) -> Value {
-    match r {
-        Ok(data) => json!({"id":id,"data":data}),
-        Err(e) => json!({"id":id,"error":format!("{e:#}")}),
+struct Hub {
+    prefs: Value,
+    recent: Vec<String>,
+    windows: HashMap<isize, Slot>,
+    focused: isize,
+    watch: mpsc::Sender<Vec<(String, String)>>,
+    file: PathBuf,
+    next: usize,
+}
+impl Hub {
+    fn owner(&self, path: &str) -> Option<isize> {
+        self.windows
+            .iter()
+            .find(|(_, s)| s.paths.iter().any(|(p, _)| same(path, p)))
+            .map(|(id, _)| *id)
+    }
+    fn route(&self, msg: Value) {
+        if msg["event"] == "open" {
+            let mut names = msg["paths"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .peekable();
+            if names.peek().is_none()
+                && let Some(slot) = self.windows.get(&self.focused)
+            {
+                let _ = slot.tx.try_send(Msg::Wake(String::new()));
+            }
+            for path in names {
+                if let Some(slot) = self.windows.get(&self.owner(path).unwrap_or(self.focused)) {
+                    let _ = slot.tx.try_send(Msg::Wake(path.into()));
+                }
+            }
+        } else if let Some(id) = self.owner(get(&msg, "path")) {
+            let _ = self.windows[&id].tx.try_send(Msg::Changed(
+                get(&msg, "path").into(),
+                get(&msg, "stamp").into(),
+            ));
+        }
+    }
+    fn persist(&self, id: isize) -> Result<()> {
+        let mut val = self.windows[&id].snapshot.clone();
+        if !val.is_object() {
+            return Ok(());
+        }
+        val["settings"] = self.prefs.clone();
+        val["recent"] = json!(self.recent);
+        if self.prefs["restore"] == true {
+            for (&other, slot) in &self.windows {
+                if other != id
+                    && let Some(t) = slot.snapshot["tabs"].as_array()
+                {
+                    val["tabs"].as_array_mut().unwrap().extend_from_slice(t)
+                }
+            }
+        } else {
+            val["tabs"] = json!([]);
+            val["active"] = Value::Null;
+            val["panes"] = Value::Null;
+        }
+        document::atomic_write(&self.file, &serde_json::to_vec_pretty(&val)?)
+    }
+    fn watch(&self) {
+        let _ = self.watch.send(
+            self.windows
+                .values()
+                .flat_map(|s| s.paths.iter().cloned())
+                .collect(),
+        );
     }
 }
-
-fn work(path: &Path, v: &Value) -> Result<Value> {
-    match string(v, "op") {
-        "read" => {
-            let p = Path::new(string(v, "path"));
-            let enc = if v["stamp"].is_string() && v["stamp"] != document::stamp(p) {
-                ""
-            } else {
-                string(v, "enc")
-            };
-            document::read(p, enc).with_context(|| p.display().to_string())
+#[derive(Default)]
+struct Ui {
+    home: bool,
+    menu: String,
+    menu_buttons: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    menu_rect: std::cell::Cell<Option<Bounds<Pixels>>>,
+    leave_menu: Option<Instant>,
+    anchor: [f32; 2],
+    panel: String,
+    section: usize,
+    drag: Option<(usize, Pt)>,
+    target: Option<usize>,
+    tear: bool,
+    resizing: bool,
+    slider: Option<(String, f32, f32, f32, f32, f32)>,
+    tab_start: usize,
+    tip: Option<(String, Instant)>,
+    fonts: Vec<String>,
+    update: String,
+    available: bool,
+    preview_shown: bool,
+    preview: Option<(links::Link, Pt, Instant)>,
+    press: Option<(links::Link, Pt)>,
+    cache: HashMap<String, Option<links::Meta>>,
+    fetching: Option<String>,
+    search: String,
+    regex: bool,
+    case: bool,
+    word: bool,
+    live: bool,
+    shown: bool,
+    painted: Option<bool>,
+    title: String,
+}
+struct Note {
+    hwnd: isize,
+    hub: Shared,
+    tx: Sender,
+    focus: FocusHandle,
+    settings: Value,
+    dark: bool,
+    ui: Ui,
+    geo: Value,
+    born: Instant,
+    docs: Vec<Doc>,
+    active: usize,
+    pair: Option<[usize; 2]>,
+    side: usize,
+    ratio: f32,
+    mirror: Option<Entity<EditorState>>,
+    subs: HashMap<usize, Vec<Subscription>>,
+    query: Entity<InputState>,
+    replacement: Entity<InputState>,
+    pending: Vec<String>,
+    restoring: bool,
+    dirty: bool,
+    closed: bool,
+    modal: bool,
+    ops: std::collections::VecDeque<Op>,
+}
+fn get<'a>(v: &'a Value, k: &str) -> &'a str {
+    v[k].as_str().unwrap_or("")
+}
+fn num(v: &Value, k: &str) -> f32 {
+    v[k].as_f64().unwrap_or_default() as f32
+}
+fn dark(v: &Value) -> bool {
+    match get(v, "theme") {
+        "dark" => true,
+        "light" => false,
+        _ => {
+            winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+                .open_subkey(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize")
+                .and_then(|k| k.get_value::<u32, _>("AppsUseLightTheme"))
+                .unwrap_or(1)
+                == 0
         }
-        "save" => document::save(v),
-        "persist" => {
-            document::atomic_write(path, &serde_json::to_vec_pretty(&v["value"])?)?;
-            Ok(Value::Null)
-        }
-        "fonts" => Ok(json!(system::fonts())),
-        "paste" => Ok(json!(system::clipboard_text()?)),
-        "menu" => Ok(json!(system::menu(v["on"].as_bool())?)),
-        "defaults" => formats::defaults(),
-        "formats" => Ok(json!(formats::register(v["on"].as_bool())?)),
-        _ => anyhow::bail!("未知操作"),
     }
+}
+fn defaults() -> Value {
+    json!({"theme":"system","glass":true,"flatMaximized":true,"frost":60,"refraction":40,"saturation":50,"tint":35,"wash":30,"hue":185,
+        "uiFont":"Microsoft YaHei UI","codeFont":"Consolas","uiSize":12,"codeSize":13,"lineHeight":1.6,"spacing":0,
+        "autoUpdate":true,"typographyVersion":1,"tabSize":4,"restore":true,"remember":true,"wrap":false,
+        "wrapMarks":true,"folds":true,"lines":true,"onlinePreview":true})
+}
+fn set_theme(dark: bool, settings: &Value, cx: &mut App) {
+    Theme::change(
+        if dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        },
+        None,
+        cx,
+    );
+    Theme::global_mut(cx).tokens.background = gpui::transparent_black().into();
+    let theme = Theme::global_mut(cx);
+    theme.font_family = get(settings, "uiFont").to_owned().into();
+    let style = &mut std::sync::Arc::make_mut(&mut theme.highlight_theme).style;
+    style.editor_gutter_background = Some(rgba(if dark { 0x1213181c } else { 0x8388920b }).into());
+    style.editor_active_line = Some(rgba(if dark { 0xffffff0d } else { 0x4059670c }).into());
+    Theme::sync_base(cx);
+}
+fn alert(s: impl ToString) {
+    rfd::MessageDialog::new()
+        .set_title("GlassNote")
+        .set_description(s.to_string())
+        .set_level(rfd::MessageLevel::Error)
+        .show();
 }
 fn main() {
     if let Err(e) = run() {
-        rfd::MessageDialog::new()
-            .set_title("GlassNote")
-            .set_level(rfd::MessageLevel::Error)
-            .set_description(format!("{e:#}"))
-            .show();
+        alert(format!("{e:#}"))
     }
 }
 
-// Keep pending transfer data in memory until the destination confirms that
-// CodeMirror has reconstructed the editor (including its clean baseline).
-struct Transfer {
-    origin: WindowId,
-    request: Value,
-    data: Value,
-    token: u64,
-}
-struct Frame {
-    web: wry::WebView,
-    win: Window,
-    geometry: Value,
-    initial: Value,
-    session: Value,
-    files: Vec<(String, String)>,
-    transfer: Option<Transfer>,
-    ready: bool,
-    revealed: bool,
-}
-impl Frame {
-    fn send(&self, v: &Value) {
-        let _ = self.web.evaluate_script(&format!("window.receive?.({v})"));
-    }
-    fn show(&self) {
-        if self.win.is_minimized() {
-            self.win.set_minimized(false)
-        }
-        self.win.set_focus()
-    }
-}
-impl Drop for Frame {
-    fn drop(&mut self) {
-        system::cloak(self.win.hwnd(), true);
-        self.win.set_visible(false);
-        rf_glass::set_opening(self.win.hwnd(), false);
-        rf_glass::detach(self.win.hwnd());
-    }
-}
-
-fn create_frame(
-    events: &EventLoopWindowTarget<Msg>,
-    proxy: &EventLoopProxy<Msg>,
-    context: &mut WebContext,
-    mut geometry: Value,
-    initial: Value,
-    transfer: Option<Transfer>,
-) -> Result<Frame> {
-    let builder = WindowBuilder::new()
-        .with_title("GlassNote")
-        .with_visible(false)
-        .with_decorations(false)
-        .with_transparent(true)
-        .with_no_redirection_bitmap(true)
-        .with_drag_and_drop(false)
-        .with_window_icon(Icon::from_resource(1, None).ok());
-
-    let display = events
-        .available_monitors()
-        .find(|m| m.name().as_deref() == geometry["monitor"].as_str())
-        .or_else(|| events.primary_monitor());
-    let win = placement::restore(builder, display, &geometry).build(events)?;
-    let maximized = geometry["maximized"] == true;
-    placement::capture(&win, &mut geometry);
-    geometry["maximized"] = json!(maximized);
-    let hwnd = win.hwnd();
-    let cloaked = system::cloak(hwnd, true);
-    let id = win.id();
-    let ipc = proxy.clone();
-    let dropper = proxy.clone();
-
-    let html = include_str!("../ui/index.html")
-        .replace("/*style*/", include_str!("../ui/style.css"))
-        .replace("<!--scenery-->", include_str!("../assets/lake.svg"))
-        .replace("<!--logo-->", include_str!("../assets/note.svg"));
-    let first = std::cell::Cell::new(true);
-    // Let DWM and the glass engine prepare the window while WebView2 loads.
-    // Never wait for a frame on a hidden HWND if cloaking is unavailable.
-    if cloaked {
-        rf_glass::set_opening(hwnd, true);
-        win.set_visible(true);
-        if maximized {
-            win.set_maximized(true);
-        }
-        let mut look = initial["store"]["settings"].clone();
-        if !look.is_object() {
-            look = json!({});
-        }
-        look["dark"] = json!(look["theme"] == "dark");
-        system::look(hwnd, &look);
-    }
-    let web = WebViewBuilder::new_with_web_context(context)
-        .with_transparent(true)
-        .with_html(html)
-        .with_navigation_handler(move |url| {
-            url == "about:blank" || (url.starts_with("data:text/html") && first.replace(false))
-        })
-        .with_browser_accelerator_keys(false)
-        .with_default_context_menus(false)
-        .with_hotkeys_zoom(false)
-        .with_general_autofill_enabled(false)
-        .with_drag_drop_handler(move |e| {
-            let v = match e {
-                DragDropEvent::Drop { paths, .. } => json!({"event":"open","paths":paths}),
-                DragDropEvent::Enter { .. } => json!({"event":"drop","on":true}),
-                DragDropEvent::Leave => json!({"event":"drop","on":false}),
-                _ => return true,
-            };
-            let _ = dropper.send_event(Msg::Send(id, v));
-            true
-        })
-        .with_ipc_handler(move |req| {
-            if let Ok(v) = serde_json::from_str(req.body()) {
-                let _ = ipc.send_event(Msg::Call(id, v));
-            }
-        })
-        .build(&win)
-        .inspect_err(|_| {
-            rf_glass::set_opening(hwnd, false);
-            rf_glass::detach(hwnd);
-        })?;
-
-    Ok(Frame {
-        web,
-        win,
-        geometry,
-        initial,
-        transfer,
-        session: Value::Null,
-        files: vec![],
-        ready: false,
-        revealed: false,
-    })
-}
-
-type Frames = HashMap<WindowId, Frame>;
-fn update_watch(frames: &Frames, tx: &mpsc::Sender<Vec<(String, String)>>) {
-    let mut paths = HashMap::new();
-    for (path, stamp) in frames.values().flat_map(|w| &w.files) {
-        paths.insert(path.clone(), stamp.clone());
-    }
-    let _ = tx.send(paths.into_iter().collect());
-}
-
-fn cancel_transfer(frames: &mut Frames, id: WindowId) {
-    if let Some(frame) = frames.remove(&id)
-        && let Some(t) = &frame.transfer
-        && let Some(origin) = frames.get(&t.origin)
-    {
-        origin.send(&json!({"id":t.request,"error":"新窗口未能接收文档，标签已保留。"}));
-    }
-}
 fn run() -> Result<()> {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if args.len() == 1 && args[0] == "--uninstall-integration" {
@@ -246,380 +268,420 @@ fn run() -> Result<()> {
         return Ok(());
     };
     let file = dir.join("session.json");
-    let prefs = fs::read(&file)
-        .ok()
-        .and_then(|data| serde_json::from_slice::<Value>(&data).ok())
-        .unwrap_or_default();
-    let events = EventLoopBuilder::<Msg>::with_user_event().build();
 
-    let proxy = events.create_proxy();
-    let mut context = WebContext::new(Some(dir.join("WebView2")));
-    let first = create_frame(
-        &events,
-        &proxy,
-        &mut context,
-        prefs["window"].clone(),
-        json!({"store":prefs,"paths":paths}),
-        None,
-    )?;
-    let mut focused = first.win.id();
-    let mut frames = HashMap::from([(focused, first)]);
-    let mut next_token = 0_u64;
-    let (tasks, rx) = mpsc::channel::<(WindowId, Value)>();
-    let tx = proxy.clone();
-    thread::spawn(move || {
-        for (id, v) in rx {
-            let result = work(&file, &v);
-            if tx
-                .send_event(Msg::Send(id, reply(&v["id"], result)))
-                .is_err()
-            {
-                break;
+    let store: Value = if file.exists() {
+        serde_json::from_slice(&fs::read(&file)?).context("无法读取会话文件，原文件已保留")?
+    } else {
+        json!({})
+    };
+    let mut prefs = defaults();
+    if let Some(old) = store["settings"].as_object() {
+        prefs.as_object_mut().unwrap().extend(old.clone());
+    }
+    let recent = if prefs["remember"] == true {
+        serde_json::from_value(store["recent"].clone()).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let log = dir.join("last-error.txt");
+    std::panic::set_hook(Box::new(move |p| {
+        let _ = fs::write(
+            &log,
+            format!("{p}\n{}", std::backtrace::Backtrace::force_capture()),
+        );
+    }));
+    gpui::Application::with_platform(Rc::new(gpui_platform_windows::WindowsPlatform::new(false)?))
+        .with_assets(view::Assets)
+        .run(move |cx| {
+            gpui_component::init(cx);
+            syntax::register();
+            gpui_component::set_locale("zh-CN");
+            set_theme(dark(&prefs), &prefs, cx);
+            let (watch, rx) = mpsc::channel();
+            let (tx, events) = async_channel::unbounded();
+            let hub = Rc::new(RefCell::new(Hub {
+                prefs,
+                recent,
+                windows: HashMap::new(),
+                focused: 0,
+                watch,
+                file,
+                next: 0,
+            }));
+            let mut init = store;
+            init["paths"] = json!(paths);
+            if let Err(e) = frame(hub.clone(), init, None, cx) {
+                alert(format!("{e:#}"));
+                cx.quit();
+                return;
+            }
+            thread::spawn(move || system::monitor(dir, rx, |v| tx.try_send(v).is_ok()));
+            cx.spawn(async move |_| {
+                let _lock = lock;
+                while let Ok(msg) = events.recv().await {
+                    hub.borrow().route(msg);
+                }
+            })
+            .detach();
+            cx.activate(true)
+        });
+    Ok(())
+}
+fn frame(hub: Shared, store: Value, transfer: Option<Doc>, cx: &mut App) -> Result<()> {
+    let geo = store["window"].clone();
+    let opts = WindowOptions {
+        window_bounds: Some(placement::restore(&geo, cx)),
+        window_min_size: Some(size(px(680.), px(450.))),
+        titlebar: None,
+        window_background: WindowBackgroundAppearance::Transparent,
+        ..Default::default()
+    };
+    cx.open_window_sync(opts, move |w, cx| {
+        let RawWindowHandle::Win32(h) = HasWindowHandle::window_handle(&*w).unwrap().as_raw()
+        else {
+            unreachable!()
+        };
+        let hwnd = h.hwnd.get();
+        system::cloak(hwnd, true);
+        w.set_window_title("GlassNote");
+        unsafe {
+            let module =
+                windows_sys::Win32::System::LibraryLoader::GetModuleHandleW(std::ptr::null());
+            let icon = LoadIconW(module, std::ptr::without_provenance::<u16>(1));
+            if !icon.is_null() {
+                for i in [ICON_BIG, ICON_SMALL] {
+                    SendMessageW(hwnd as _, WM_SETICON, i as _, icon as _);
+                }
             }
         }
-    });
-    let (watch, receiver) = mpsc::channel();
-    let mut monitor = Some((dir, receiver, proxy.clone()));
-    type Target = EventLoopWindowTarget<Msg>;
-    let handler = move |e: Event<Msg>, target: &Target, flow: &mut ControlFlow| {
-        let _guard = &lock;
-        *flow = ControlFlow::Wait;
-        let (id, mut v) = match e {
-            Event::WindowEvent {
-                window_id: id,
-                event,
-                ..
-            } => {
-                let Some(frame) = frames.get_mut(&id) else {
-                    return;
-                };
-                match event {
-                    WindowEvent::CloseRequested => {
-                        if frame.transfer.is_some() {
-                            cancel_transfer(&mut frames, id);
-                        } else if frame.ready {
-                            frame.send(&json!({"event":"close"}))
-                        } else {
-                            frames.remove(&id);
+        let settings = hub.borrow().prefs.clone();
+        let dark = dark(&settings);
+        rf_glass::set_opening(hwnd, true);
+        let mut params = settings.clone();
+        params["dark"] = json!(dark);
+        system::look(hwnd, &params);
+        let (tx, rx) = async_channel::unbounded();
+        hub.borrow_mut().windows.insert(
+            hwnd,
+            Slot {
+                tx: tx.clone(),
+                paths: vec![],
+                snapshot: store.clone(),
+            },
+        );
+        hub.borrow_mut().focused = hwnd;
+        let view = cx.new(|cx: &mut Cx<Note>| {
+            let focus = cx.focus_handle();
+            w.focus(&focus, cx);
+            let closer = tx.clone();
+            w.on_window_should_close(cx, move |_, _| {
+                let _ = closer.try_send(Msg::Quit);
+                false
+            });
+            cx.observe_window_activation(w, |a, w, cx| {
+                if w.is_window_active() {
+                    a.hub.borrow_mut().focused = a.hwnd
+                } else {
+                    a.ui.menu.clear();
+                    a.ui.preview = None;
+                    a.ui.press = None;
+                    a.cancel_drag();
+                    cx.notify()
+                }
+            })
+            .detach();
+            cx.observe_window_bounds(w, |a, w, cx| {
+                placement::capture(w, a.hwnd, &mut a.geo, cx);
+                a.dirty = true;
+                a.ui.preview = None;
+                cx.notify()
+            })
+            .detach();
+            let timer = tx.clone();
+            // DWM can pause frame callbacks while cloaked. Wake the first frame
+            // explicitly and keep the opaque fallback if capture is still starting.
+            cx.spawn_in(w, async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(12))
+                        .await;
+                    let done = this.update_in(cx, |a, w, cx| {
+                        if a.closed || a.ui.shown {
+                            return true;
                         }
-                        if frames.is_empty() {
-                            *flow = ControlFlow::Exit
-                        }
-                    }
-                    WindowEvent::Focused(true) => focused = id,
-                    WindowEvent::Resized(_) => {
-                        placement::capture(&frame.win, &mut frame.geometry);
-                        frame.send(&json!({"event":"size","max":frame.win.is_maximized()}));
-                    }
-                    _ => {}
-                }
-                return;
-            }
-            Event::UserEvent(Msg::Timeout(id, token)) => {
-                if frames
-                    .get(&id)
-                    .and_then(|f| f.transfer.as_ref())
-                    .is_some_and(|t| t.token == token)
-                {
-                    cancel_transfer(&mut frames, id);
-                }
-                return;
-            }
-            Event::UserEvent(Msg::Call(id, v)) => (id, v),
-            Event::UserEvent(Msg::Send(id, v)) => {
-                if let Some(frame) = frames.get(&id) {
-                    frame.send(&v)
-                }
-                return;
-            }
-            Event::UserEvent(Msg::External(v)) => {
-                if v["event"] == "open" {
-                    let default = frames
-                        .get(&focused)
-                        .filter(|w| w.transfer.is_none())
-                        .or_else(|| frames.values().find(|w| w.transfer.is_none()));
-                    if let Some(paths) = v["paths"].as_array() {
-                        if paths.is_empty()
-                            && let Some(f) = default
+                        let state = rf_glass::state(a.hwnd);
+                        let ms = a.born.elapsed().as_millis();
+                        if (ms < 100 && (a.restoring || !a.pending.is_empty()))
+                            || (ms < 165 && state == rf_glass::GlassState::Starting)
                         {
-                            f.show();
+                            return false;
                         }
-                        for path in paths {
-                            let existing = frames.values().find(|w| {
-                                w.files.iter().any(|(p, _)| {
-                                    p.eq_ignore_ascii_case(path.as_str().unwrap_or(""))
-                                })
-                            });
-                            if let Some(f) = existing.or(default) {
-                                f.show();
-                                f.send(&json!({"event":"open","paths":[path]}));
+                        let live = state == rf_glass::GlassState::Running;
+                        if ms < 250 && a.ui.painted != Some(live) {
+                            a.ui.live = live;
+                            cx.notify();
+                            w.refresh();
+                            unsafe {
+                                windows_sys::Win32::Graphics::Gdi::InvalidateRect(
+                                    a.hwnd as _,
+                                    std::ptr::null(),
+                                    0,
+                                );
                             }
+                            return false;
+                        }
+                        a.ui.shown = true;
+                        system::cloak(a.hwnd, false);
+                        rf_glass::set_opening(a.hwnd, false);
+                        rf_glass::shown(a.hwnd);
+                        cx.notify();
+                        true
+                    });
+                    if !matches!(done, Ok(false)) {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            cx.spawn_in(w, async move |this, cx| {
+                while let Ok(msg) = rx.recv().await {
+                    // A native dialog or shell callback can run a nested message
+                    // pump while GPUI still owns the window. Retain the message
+                    // across that temporary borrow and retry in order.
+                    let mut pending = Some(msg);
+                    while pending.is_some() {
+                        if this.upgrade().is_none() {
+                            return;
+                        }
+                        let _ = cx.update(|w, app| {
+                            this.update(app, |a, cx| a.receive(pending.take().unwrap(), w, cx))
+                        });
+                        if pending.is_some() {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(25))
+                                .await;
                         }
                     }
-                } else {
-                    for w in frames
-                        .values()
-                        .filter(|w| w.files.iter().any(|(p, _)| v["path"] == *p))
-                    {
-                        w.send(&v)
+                }
+            })
+            .detach();
+            thread::spawn(move || {
+                loop {
+                    thread::sleep(Duration::from_millis(85));
+                    if timer.is_empty() && timer.try_send(Msg::Tick).is_err() {
+                        break;
+                    }
+                    if timer.is_closed() {
+                        break;
                     }
                 }
-                return;
+            });
+            let query = cx.new(|cx| InputState::new(w, cx));
+            let replacement = cx.new(|cx| InputState::new(w, cx));
+            let mut a = Note {
+                hwnd,
+                hub,
+                tx,
+                focus,
+                settings,
+                dark,
+                geo,
+                born: Instant::now(),
+                ui: Ui::default(),
+                docs: vec![],
+                active: 0,
+                pair: None,
+                side: 0,
+                ratio: num(&store, "ratio"),
+                mirror: None,
+                subs: HashMap::new(),
+                query,
+                replacement,
+                pending: vec![],
+                restoring: false,
+                dirty: true,
+                closed: false,
+                modal: false,
+                ops: Default::default(),
+            };
+            if !(0.23..=0.77).contains(&a.ratio) {
+                a.ratio = 0.5
             }
-            _ => return,
-        };
-        // Direct file opens and Save As must also respect tabs already
-        // owned by another window, including ones with unsaved edits.
-        if matches!(string(&v, "op"), "read" | "save")
-            && let Some(sender) = frames.get(&id)
-        {
-            let path = string(&v, "path");
-            let owns = sender
-                .files
-                .iter()
-                .any(|(p, _)| p.eq_ignore_ascii_case(path));
-            if !owns
-                && let Some(other) = frames.iter().find_map(|(&k, f)| {
-                    (k != id && f.files.iter().any(|(p, _)| p.eq_ignore_ascii_case(path)))
-                        .then_some(f)
-                })
-            {
-                if v["op"] == "save" {
-                    sender.send(
-                        &json!({"id":v["id"],"error":"目标文档已在其他窗口打开，请先关闭该标签。"}),
-                    );
-                } else {
-                    other.show();
-                    other.send(&json!({"event":"select","path":path}));
-                    sender.send(&json!({"id":v["id"],"data":{"redirected":true}}));
+            if let Some(doc) = transfer {
+                a.add(doc, w, cx);
+            } else {
+                if a.settings["autoUpdate"] == true {
+                    a.check(true)
                 }
-                return;
+                a.boot(store);
             }
-        }
-        let Some(frame) = frames.get_mut(&id) else {
+            a
+        });
+        cx.new(|cx| Root::new(view, w, cx))
+    })?;
+    Ok(())
+}
+impl Note {
+    fn toast(&mut self, s: impl Into<String>) {
+        self.ui.tip = Some((s.into(), Instant::now()))
+    }
+    fn browse(&self, url: String) {
+        let tx = self.tx.clone();
+        thread::spawn(move || {
+            if let Err(e) = update::browse(&url) {
+                let _ = tx.try_send(Msg::Error(e.to_string()));
+            }
+        });
+    }
+    fn check(&mut self, auto: bool) {
+        let tx = self.tx.clone();
+        self.ui.update = "正在检查更新…".into();
+        thread::spawn(move || {
+            let _ = tx.try_send(Msg::Version(update::check(), auto));
+        });
+    }
+    fn receive(&mut self, msg: Msg, w: &mut Window, cx: &mut Cx<Self>) {
+        if self.closed {
             return;
-        };
-        let win = &frame.win;
-        let hwnd = win.hwnd();
-        let data = match string(&v, "op") {
-            "boot" => {
-                if !frame.ready {
-                    let _ = frame.web.evaluate_script(include_str!("../ui/bundle.js"));
+        }
+        match msg {
+            Msg::Quit => self.action("quit", w, cx),
+            Msg::Dialog(result) => self.resume(result, w, cx),
+            Msg::Error(e) => self.toast(e),
+            Msg::Config => {
+                let prefs = self.hub.borrow().prefs.clone();
+                if self.settings != prefs {
+                    self.settings = prefs;
+                    self.apply(w, cx)
                 }
-                return;
             }
-            "init" => {
-                frame.ready = true;
-                if let Some((dir, rx, tx)) = monitor.take() {
-                    thread::spawn(move || {
-                        system::monitor(dir, rx, |v| tx.send_event(Msg::External(v)).is_ok())
-                    });
+            Msg::Wake(path) => {
+                if unsafe { IsIconic(self.hwnd as _) } != 0 {
+                    unsafe {
+                        ShowWindow(self.hwnd as _, SW_RESTORE);
+                    }
                 }
-                let mut init = frame.initial.take();
-                if !init.is_object() {
-                    return;
+                w.activate_window();
+                if !path.is_empty() {
+                    self.open(vec![path], "", w, cx)
                 }
-                init["max"] = json!(win.is_maximized() || frame.geometry["maximized"] == true);
-                init["version"] = json!(update::VERSION);
-                init["formats"] = json!(formats::register(None).unwrap_or(false));
-                init["count"] = json!(formats::count());
-                init["encodings"] = json!(document::ENCODINGS);
-                init["menu"] = json!(system::menu(None).unwrap_or(false));
-                if let Some(t) = frame.transfer.as_mut() {
-                    init["transfer"] = t.data.take();
-                }
-                init
             }
-            "detach" => {
-                next_token += 1;
-                let token = next_token;
-                let transfer = Transfer {
-                    origin: id,
-                    request: v["id"].take(),
-                    data: v["doc"].take(),
-                    token,
+            Msg::Changed(path, stamp) => {
+                if let Some(d) = self.docs.iter_mut().find(|d| same(&d.path, &path)) {
+                    if d.seen.as_deref() != Some(&stamp) {
+                        d.seen = None;
+                        d.external = (get(&d.meta, "stamp") != stamp).then_some(stamp);
+                    }
+                    self.sync_watch();
+                }
+            }
+            Msg::Version(res, auto) => {
+                self.ui.available = false;
+                self.ui.update = match res {
+                    Ok(v) if v["available"] == true => {
+                        self.ui.available = true;
+                        format!("发现新版本 {}", get(&v, "tag"))
+                    }
+                    Ok(v) if v["missing"] == true => "尚未发布稳定版".into(),
+                    Ok(_) => "当前已是最新版本".into(),
+                    Err(e) => format!("检查失败 · {e}"),
                 };
-                let mut geo = frame.geometry.clone();
-                geo["maximized"] = json!(false);
-                for key in ["left", "top"] {
-                    geo[key] = json!(geo[key].as_f64().unwrap_or_default() + 34.);
+                if !auto || self.ui.available {
+                    self.toast(self.ui.update.clone())
                 }
-                if v["atCursor"] == true
-                    && let Ok(pos) = target.cursor_position()
-                    && let Some(m) = target.monitor_from_point(pos.x, pos.y)
+            }
+            Msg::Loaded(info, result) => self.loaded(info, result, w, cx),
+            Msg::RestoreDone(info) => self.restored(info, w, cx),
+            Msg::Preview(url, r) => {
+                self.ui.fetching = None;
+                if self.ui.cache.len() >= 80 {
+                    self.ui.cache.clear()
+                }
+                if self.settings["onlinePreview"] == true {
+                    self.ui.cache.insert(url, r);
+                }
+            }
+            Msg::Tick => {
+                let live = rf_glass::state(self.hwnd) == rf_glass::GlassState::Running;
+                let mut redraw = live != self.ui.live;
+                if self
+                    .ui
+                    .leave_menu
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(180))
                 {
-                    let origin = m.position();
-                    geo["monitor"] = json!(m.name());
-                    geo["left"] = json!((pos.x - origin.x as f64) / m.scale_factor() - 100.);
-                    geo["top"] = json!((pos.y - origin.y as f64) / m.scale_factor() - 48.);
+                    self.ui.leave_menu = None;
+                    if actions::MENUS.iter().any(|m| m.0 == self.ui.menu) {
+                        self.ui.menu.clear();
+                        redraw = true;
+                    }
                 }
-                let init = json!({"store":v["store"],"paths":[]});
-                let request = transfer.request.clone();
-                match create_frame(target, &proxy, &mut context, geo, init, Some(transfer)) {
-                    Ok(new) => {
-                        let dest = new.win.id();
-                        frames.insert(dest, new);
-                        let timeout = proxy.clone();
+                self.ui.live = live;
+                if self.dirty && !self.restoring && self.pending.is_empty() {
+                    self.snapshot(w, cx);
+                }
+                if self
+                    .ui
+                    .tip
+                    .as_ref()
+                    .is_some_and(|(_, t)| t.elapsed().as_secs() >= 4)
+                {
+                    self.ui.tip = None;
+                    redraw = true
+                }
+                if let Some((link, _, since)) = &self.ui.preview {
+                    let ms = since.elapsed().as_millis();
+                    if ms >= 300 && !self.ui.preview_shown {
+                        self.ui.preview_shown = true;
+                        redraw = true
+                    }
+                    if ms >= 520
+                        && self.settings["onlinePreview"] == true
+                        && self.ui.fetching.is_none()
+                        && !self.ui.cache.contains_key(&link.url)
+                    {
+                        let url = link.url.clone();
+                        self.ui.fetching = Some(url.clone());
+                        let tx = self.tx.clone();
                         thread::spawn(move || {
-                            thread::sleep(std::time::Duration::from_secs(20));
-                            let _ = timeout.send_event(Msg::Timeout(dest, token));
+                            let data = links::fetch(&url);
+                            let _ = tx.try_send(Msg::Preview(url, data));
                         });
                     }
-                    Err(e) => frame.send(&reply(&request, Err(e))),
                 }
-                return;
-            }
-            "received" => {
-                if let Some(t) = frame.transfer.take()
-                    && let Some(origin) = frames.get(&t.origin)
-                {
-                    origin.send(&reply(&t.request, Ok(json!(true))))
+                if get(&self.settings, "theme") == "system" && dark(&self.settings) != self.dark {
+                    self.apply(w, cx);
+                    redraw = true;
                 }
-                return;
-            }
-            "reject" => {
-                if frame.transfer.is_some() {
-                    cancel_transfer(&mut frames, id);
+                if !redraw {
+                    return;
                 }
-                return;
             }
-            "watch" => {
-                if let Ok(list) = serde_json::from_value(v["list"].take()) {
-                    frame.files = list;
-                }
-                update_watch(&frames, &watch);
-                return;
-            }
-            "shared" => {
-                v["event"] = json!("shared");
-                for (&other, w) in &frames {
-                    if other != id && w.ready {
-                        w.send(&v)
-                    }
-                }
-                return;
-            }
-            "persist" => {
-                placement::capture(win, &mut frame.geometry);
-                v["value"]["window"] = frame.geometry.clone();
-                frame.session = v["value"].clone();
-                // During a running session keep all file-backed tabs in the
-                // snapshot. On final exit only the last open window remains.
-                if v["value"]["settings"]["restore"] == true
-                    && let Some(tabs) = v["value"]["tabs"].as_array_mut()
-                {
-                    for (&other, w) in &frames {
-                        if other != id
-                            && let Some(list) = w.session["tabs"].as_array()
-                        {
-                            tabs.extend_from_slice(list);
-                        }
-                    }
-                }
-                let _ = tasks.send((id, v));
-                return;
-            }
-            "look" => {
-                system::look(hwnd, &v);
-                return;
-            }
-            "reveal" => {
-                if !frame.revealed {
-                    frame.revealed = true;
-                    if !win.is_visible() {
-                        win.set_visible(true);
-                        if frame.geometry["maximized"] == true {
-                            win.set_maximized(true);
-                        }
-                    }
-                    system::cloak(hwnd, false);
-                    rf_glass::set_opening(hwnd, false);
-                    rf_glass::shown(hwnd);
-                    win.set_focus();
-                }
-                return;
-            }
-            "lens" => {
-                system::lens(hwnd, &v);
-                return;
-            }
-            "updates" => {
-                let tx = proxy.clone();
-                thread::spawn(move || {
-                    let _ = tx.send_event(Msg::Send(id, reply(&v["id"], update::check())));
-                });
-                return;
-            }
-            "homepage" => {
-                frame.send(&reply(&v["id"], update::open(v["releases"] == true)));
-                return;
-            }
-            "status" => system::status(hwnd),
-            "title" => {
-                win.set_title(string(&v, "value"));
-                return;
-            }
-            "openDialog" => json!(
-                rfd::FileDialog::new()
-                    .set_parent(win)
-                    .pick_files()
-                    .unwrap_or_default()
-            ),
-            "saveDialog" => json!(
-                rfd::FileDialog::new()
-                    .set_parent(win)
-                    .set_file_name(string(&v, "name"))
-                    .save_file()
-            ),
-            "min" => {
-                win.set_minimized(true);
-                return;
-            }
-            "max" => {
-                win.set_maximized(!win.is_maximized());
-                return;
-            }
-            "drag" => {
-                let _ = win.drag_window();
-                return;
-            }
-            "resize" => {
-                use ResizeDirection::*;
-                let dir = match string(&v, "dir") {
-                    "n" => North,
-                    "s" => South,
-                    "e" => East,
-                    "w" => West,
-                    "ne" => NorthEast,
-                    "nw" => NorthWest,
-                    "sw" => SouthWest,
-                    _ => SouthEast,
-                };
-                let _ = win.drag_resize_window(dir);
-                return;
-            }
+        }
+        cx.notify()
+    }
+}
 
-            "quit" => {
-                frames.remove(&id);
-                update_watch(&frames, &watch);
-                if frames.is_empty() {
-                    *flow = ControlFlow::Exit
-                } else if let Some((&next, w)) =
-                    frames.iter().find(|(_, w)| w.ready && w.transfer.is_none())
-                {
-                    if focused == id {
-                        focused = next
-                    }
-                    w.send(&json!({"event":"snapshot"}));
-                }
-                return;
-            }
-            _ => {
-                let _ = tasks.send((id, v));
-                return;
-            }
-        };
-        frame.send(&reply(&v["id"], Ok(data)));
-    };
-    events.run(handler)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn first_run_glass_preset() {
+        let p = defaults();
+        assert_eq!(p["theme"], "system");
+        assert_eq!(p["glass"], true);
+        assert_eq!(p["flatMaximized"], true);
+        assert_eq!(p["uiSize"], 12);
+        assert_eq!(p["codeSize"], 13);
+        assert_eq!(p["lineHeight"], 1.6);
+        for (key, value) in [
+            ("frost", 60),
+            ("refraction", 40),
+            ("saturation", 50),
+            ("tint", 35),
+            ("hue", 185),
+            ("wash", 30),
+        ] {
+            assert_eq!(p[key], value);
+        }
+    }
 }
