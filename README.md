@@ -13,8 +13,6 @@
 </p>
 
 > **GlassNote 1.0.0 全面迁移到 [GPUI](https://github.com/gelenmedya/rf-gpui)**。窗口、菜单和代码编辑区均由 GPUI 原生绘制，无需 WebView2。
->
-> 1.0.0 实机截图　[菜单](assets/native-menu.webp) · [设置](assets/native-settings.webp) · [链接预览](assets/link-preview.webp)
 
 ![GlassNote 深色模式，左栏是环湖步道的 Markdown 笔记，右栏是估算步行时间的 Rust 代码](assets/glassnote.webp)
 
