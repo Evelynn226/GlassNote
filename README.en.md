@@ -13,8 +13,6 @@
 </p>
 
 > **GlassNote 1.0.0 brings the entire interface to [GPUI](https://github.com/gelenmedya/rf-gpui).** GPUI draws the window, menus and editor natively. No WebView2 runtime is required.
->
-> Screenshots from 1.0.0　[Menus](assets/native-menu.webp) · [Settings](assets/native-settings.webp) · [Link previews](assets/link-preview.webp)
 
 ![GlassNote in dark mode with Markdown notes about a lakeside trail on the left and Rust code for estimating walking times on the right](assets/glassnote.webp)
 
